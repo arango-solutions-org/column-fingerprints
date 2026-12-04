@@ -1,0 +1,918 @@
+"""Deterministic column fingerprinting for standardized data types.
+
+Recognises well-known identifiers, codes, and formats from a column's sampled
+values (and, where fixed-length codes collide, its header tokens). Declarative
+rules (preprocessing, regexes, validator/dictionary/evidence hooks, header
+priors, and thresholds) live in ``fingerprints.yaml`` beside this module;
+this module holds the deterministic checksum, dictionary, and scoring engine.
+
+Two entry points:
+
+* :func:`pii_value_kind` labels one raw value as personal data (email, SSN,
+  Luhn payment card, IBAN, IP address, phone, JWT, ...) or returns ``None``.
+  A caller's personal-data screen decides how many such values make a column
+  sensitive.
+* :func:`fingerprint_column` classifies a whole column at high precision
+  (>=95% match plus distinct-count and header-prior gates). Its result names a
+  type and standard without repeating any value, so it can describe a column
+  whose raw values were withheld as personal data.
+
+Three confidence tiers prevent false positives on fixed-length numbers and
+short code lists:
+
+* ``checksum`` (Tier A): mathematical check digits (Luhn, ISO 7064 Mod 97-10,
+  ISO 7064 Mod 11-2, ISO 6166 ISIN, ISO 3779 VIN, ISO 6346 container, CAS
+  Mod-10) or strict RFC/ISO syntax (UUID, ULID, Email, URL, IPv4/IPv6, MAC,
+  ISO 8601, IANA TZ, SemVer, Hex color, BCP 47, CA/UK postal).
+* ``dictionary`` (Tier B): small closed standards (ISO 3166-1 alpha-2/alpha-3,
+  ISO 4217 currency, USPS states, Canadian provinces, ISO 639-1 language).
+  Requires >=95% match *and* at least ``min_distinct`` distinct values (lowered
+  when a header-name prior matches), plus ambiguity suppression when two
+  dictionaries tie (for example ``CA``/``DE``/``IN``/``PA`` without a header
+  prior).
+* ``prior_required`` (Tier C): fixed-length codes that collide with ordinary
+  IDs or short alphanumeric SKUs (ABA routing, CUSIP, NPI, ICD-10-CM, SWIFT/BIC,
+  GS1 GTIN, 5-digit US ZIP, EIN, SAM.gov UEI, DUNS, H3, IMEI, Unix epoch).
+  Requires a matching header-name token or unambiguous format evidence (such as
+  ZIP+4 ``78701-1234``, leading-zero ZIP ``02138``, hyphenated EIN, or trailing
+  H3 resolution padding).
+"""
+
+from __future__ import annotations
+
+import importlib.resources as _resources
+import ipaddress
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from functools import lru_cache
+from typing import Any, Literal
+from zoneinfo import available_timezones
+
+import yaml  # type: ignore[import-untyped,unused-ignore]
+
+Tier = Literal["checksum", "dictionary", "prior_required"]
+PiiLevel = Literal["none", "low", "quasi", "medium", "high", "sensitive", "critical"]
+
+_VALID_TIERS: frozenset[str] = frozenset({"checksum", "dictionary", "prior_required"})
+_VALID_PII_LEVELS: frozenset[str] = frozenset(
+    {"none", "low", "quasi", "medium", "high", "sensitive", "critical"}
+)
+_PII_WITHHOLD_LEVELS: frozenset[str] = frozenset({"medium", "high", "sensitive", "critical"})
+_VALID_PREPROCESS_OPS: frozenset[str] = frozenset(
+    {"trim", "uppercase", "lowercase", "strip_spaces_hyphens", "strip_url_prefix"}
+)
+
+_DATA_PACKAGE = "column_fingerprints"
+_REGISTRY_FILENAME = "fingerprints.yaml"
+
+_WORD_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z0-9]+|[A-Z]+|[0-9]+")
+
+
+def header_tokens(name: str) -> list[str]:
+    """Split a column or table identifier into lower-case word tokens."""
+    words: list[str] = []
+    for part in re.split(r"[^A-Za-z0-9]+", name or ""):
+        if part:
+            words.extend(w.lower() for w in _WORD_RE.findall(part))
+    return words
+
+
+# ---------------------------------------------------------------------------
+# Compact standard dictionaries
+# ---------------------------------------------------------------------------
+
+
+def _code_set(codes: str) -> frozenset[str]:
+    """Parse a space-delimited code catalog into a frozenset."""
+    return frozenset(codes.split())
+
+
+# Official ISO 3166-1 alpha-2 codes (249 assigned entries).
+ISO_3166_ALPHA2: frozenset[str] = _code_set(
+    "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI "
+    "BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN "
+    "CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK "
+    "FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM "
+    "HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN "
+    "KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK "
+    "ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP "
+    "NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW "
+    "SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF "
+    "TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI "
+    "VN VU WF WS YE YT ZA ZM ZW"
+)
+
+# Official ISO 3166-1 alpha-3 codes (249 assigned entries).
+ISO_3166_ALPHA3: frozenset[str] = _code_set(
+    "ABW AFG AGO AIA ALA ALB AND ARE ARG ARM ASM ATA ATF ATG AUS AUT AZE BDI "
+    "BEL BEN BES BFA BGD BGR BHR BHS BIH BLM BLR BLZ BMU BOL BRA BRB BRN BTN "
+    "BVT BWA CAF CAN CCK CHE CHL CHN CIV CMR COD COG COK COL COM CPV CRI CUB "
+    "CUW CXR CYM CYP CZE DEU DJI DMA DNK DOM DZA ECU EGY ERI ESH ESP EST ETH "
+    "FIN FJI FLK FRA FRO FSM GAB GBR GEO GGY GHA GIB GIN GLP GMB GNB GNQ GRC "
+    "GRD GRL GTM GUF GUM GUY HKG HMD HND HRV HTI HUN IDN IMN IND IOT IRL IRN "
+    "IRQ ISL ISR ITA JAM JEY JOR JPN KAZ KEN KGZ KHM KIR KNA KOR KWT LAO LBN "
+    "LBR LBY LCA LIE LKA LSO LTU LUX LVA MAC MAF MAR MCO MDA MDG MDV MEX MHL "
+    "MKD MLI MLT MMR MNE MNG MNP MOZ MRT MSR MTQ MUS MWI MYS MYT NAM NCL NER "
+    "NFK NGA NIC NIU NLD NOR NPL NRU NZL OMN PAK PAN PCN PER PHL PLW PNG POL "
+    "PRI PRK PRT PRY PSE PYF QAT REU ROU RUS RWA SAU SDN SEN SGP SGS SHN SJM "
+    "SLB SLE SLV SMR SOM SPM SRB SSD STP SUR SVK SVN SWE SWZ SXM SYC SYR TCA "
+    "TCD TGO THA TJK TKL TKM TLS TON TTO TUN TUR TUV TWN TZA UGA UKR UMI URY "
+    "USA UZB VAT VCT VEN VGB VIR VNM VUT WLF WSM YEM ZAF ZMB ZWE"
+)
+
+# Active ISO 4217 three-letter currency codes.
+ISO_4217_CURRENCY: frozenset[str] = _code_set(
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND "
+    "BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU "
+    "CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP "
+    "GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES "
+    "KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD "
+    "MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR "
+    "PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD "
+    "SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS "
+    "UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XAG XAU XBA XBB "
+    "XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWG"
+)
+
+# USPS 50 states + DC + territories.
+USPS_STATE_CODES: frozenset[str] = _code_set(
+    "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS "
+    "MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV "
+    "WI WY DC AS GU MP PR VI"
+)
+
+# Canadian provinces and territories (Canada Post).
+CA_PROVINCE_CODES: frozenset[str] = _code_set("AB BC MB NB NL NS NT NU ON PE QC SK YT")
+
+# ISO 639-1 two-letter language codes.
+ISO_639_1_LANG: frozenset[str] = _code_set(
+    "aa ab ae af ak am an ar as av ay az ba be bg bi bm bn bo br bs ca ce ch "
+    "co cr cs cu cv cy da de dv dz ee el en eo es et eu fa ff fi fj fo fr fy "
+    "ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it "
+    "iu ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo "
+    "lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny "
+    "oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl "
+    "sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty "
+    "ug uk ur uz ve vi vo wa wo xh yi yo za zh zu"
+)
+
+# Valid IRS two-digit EIN campus/online prefixes.
+_EIN_VALID_PREFIXES: frozenset[str] = _code_set(
+    "01 02 03 04 05 06 10 11 12 13 14 15 16 20 21 22 23 24 25 26 27 30 31 32 "
+    "33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 50 51 52 53 54 55 56 57 "
+    "58 59 60 61 62 63 64 65 66 67 68 71 72 73 74 75 76 77 80 81 82 83 84 85 "
+    "86 87 88 90 91 92 93 94 95 98 99"
+)
+
+# Valid US Federal Reserve ABA routing number two-digit prefixes.
+_ABA_VALID_PREFIXES: frozenset[str] = frozenset(
+    {f"{n:02d}" for n in (*range(0, 13), *range(21, 33), *range(61, 73), 80)}
+)
+
+# Valid ISO 6166 ISIN prefixes: ISO 3166-1 alpha-2 plus XS (Euroclear/Clearstream).
+_ISIN_PREFIXES: frozenset[str] = ISO_3166_ALPHA2 | frozenset({"XS"})
+
+DICTIONARIES: dict[str, frozenset[str]] = {
+    "iso3166_alpha2": ISO_3166_ALPHA2,
+    "iso3166_alpha3": ISO_3166_ALPHA3,
+    "iso4217_currency": ISO_4217_CURRENCY,
+    "usps_states": USPS_STATE_CODES,
+    "ca_provinces": CA_PROVINCE_CODES,
+    "iso639_1_lang": ISO_639_1_LANG,
+    "irs_ein_prefix2": _EIN_VALID_PREFIXES,
+}
+
+
+@lru_cache(maxsize=1)
+def _iana_timezones() -> frozenset[str]:
+    """Canonical ``Area/Location`` IANA time zones (plus ``UTC``)."""
+    return frozenset(tz for tz in available_timezones() if "/" in tz or tz == "UTC")
+
+
+# ---------------------------------------------------------------------------
+# Mathematical checksums and per-value validators
+# ---------------------------------------------------------------------------
+
+
+def luhn_ok(digits: str) -> bool:
+    """ISO/IEC 7812 Luhn (Mod-10) check digit verification."""
+    if not digits or not digits.isdigit():
+        return False
+    total, parity = 0, len(digits) % 2
+    for i, ch in enumerate(digits):
+        d = int(ch)
+        if i % 2 == parity:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return total % 10 == 0
+
+
+def mod97_ok(alnum: str) -> bool:
+    """ISO 7064 Mod 97-10 verification on an uppercase alphanumeric string."""
+    if not alnum or not alnum.isalnum():
+        return False
+    rem = 0
+    for ch in alnum.upper():
+        if ch.isdigit():
+            rem = (rem * 10 + (ord(ch) - 48)) % 97
+        else:
+            val = ord(ch) - 55  # A=10 .. Z=35
+            rem = (rem * 100 + val) % 97
+    return rem == 1
+
+
+# Major payment-card IIN/BIN issuer prefixes + exact valid lengths:
+# Visa (13/16/19), Mastercard (16), Amex (15), Discover (16), Diners (14), JCB (16-19).
+_CARD_IIN_RE = re.compile(
+    r"^(?:"
+    r"4\d{12}(?:\d{3})?(?:\d{3})?"
+    r"|5[1-5]\d{14}"
+    r"|2(?:22[1-9]|2[3-9]\d|[3-6]\d{2}|7[01]\d|720)\d{12}"
+    r"|3[47]\d{13}"
+    r"|6(?:011|5\d{2}|4[4-9]\d)\d{12}"
+    r"|3(?:0[0-5]|[68]\d)\d{11}"
+    r"|35(?:2[89]|[3-8]\d)\d{12,15}"
+    r")$"
+)
+_CARD_RAW_RE = re.compile(r"^(?:\d[ -]?){13,19}$")
+_IBAN_RE = re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$")
+_LEI_RE = re.compile(r"^[A-Z0-9]{18}\d{2}$")
+_SSN_RE = re.compile(r"^(\d{3})-(\d{2})-(\d{4})$")
+_IPV4_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
+_PHONE_RE = re.compile(r"^\+?[\d\s().-]{7,20}$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_TS_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$"
+)
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_US_ZIP_PLUS4_RE = re.compile(r"^\d{5}-\d{4}$")
+_EIN_HYPHEN_RE = re.compile(r"^(\d{2})-(\d{7})$")
+_DUNS_RE = re.compile(r"^(?:\d{9}|\d{2}-\d{3}-\d{4})$")
+_CAS_RN_RE = re.compile(r"^\d{2,7}-\d{2}-\d$")
+_BCP47_RE = re.compile(r"^([a-z]{2})(?:-[A-Z][a-z]{3})?-([A-Z]{2})$")
+_DATE_OR_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}|^\d{1,2}:\d{2}(:\d{2})?$")
+_PLAIN_NUMBER_RE = re.compile(r"^-?\d+(\.\d+)?$")
+_ORCID_URL_RE = re.compile(r"^https?://orcid\.org/", re.IGNORECASE)
+_ORCID_HYPHEN_RE = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[0-9X]$")
+_CUSIP_RE = re.compile(r"^[0-9A-Z*@#]{8}\d$")
+_ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}\d$")
+_BIC_CONTAINER_RE = re.compile(r"^[A-Z]{3}[UJZ]\d{7}$")
+_H3_TRAILING_F_RE = re.compile(r"^8[0-9a-f]{12}ff$")
+
+# Unix epoch bounds: 1990-01-01 .. 2050-01-01 (seconds and milliseconds).
+_EPOCH_SEC_MIN, _EPOCH_SEC_MAX = 631_152_000, 2_524_608_000
+_EPOCH_MS_MIN, _EPOCH_MS_MAX = _EPOCH_SEC_MIN * 1000, _EPOCH_SEC_MAX * 1000
+
+_CUSIP_SPECIAL: dict[str, int] = {"*": 36, "@": 37, "#": 38}
+_VIN_MAP: dict[str, int] = {
+    **{str(i): i for i in range(10)},
+    "A": 1,
+    "B": 2,
+    "C": 3,
+    "D": 4,
+    "E": 5,
+    "F": 6,
+    "G": 7,
+    "H": 8,
+    "J": 1,
+    "K": 2,
+    "L": 3,
+    "M": 4,
+    "N": 5,
+    "P": 7,
+    "R": 9,
+    "S": 2,
+    "T": 3,
+    "U": 4,
+    "V": 5,
+    "W": 6,
+    "X": 7,
+    "Y": 8,
+    "Z": 9,
+}
+_VIN_WEIGHTS: tuple[int, ...] = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
+
+
+def is_ssn(v: str) -> bool:
+    """Validate a hyphenated US SSN against SSA area/group/serial exclusions."""
+    m = _SSN_RE.match(v)
+    if not m:
+        return False
+    area, group, serial = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    return area not in (0, 666) and area < 900 and group != 0 and serial != 0
+
+
+def is_payment_card(v: str) -> bool:
+    """Validate a payment-card PAN (major IIN/BIN prefix + length + Luhn)."""
+    if not _CARD_RAW_RE.match(v):
+        return False
+    compact = re.sub(r"[ -]", "", v)
+    return bool(_CARD_IIN_RE.match(compact) and luhn_ok(compact))
+
+
+def is_iban(v: str) -> bool:
+    """Validate an ISO 13616 IBAN (country prefix + Mod 97-10)."""
+    compact = re.sub(r"[\s-]", "", v).upper()
+    if not _IBAN_RE.match(compact) or compact.isdigit():
+        return False
+    if compact[:2] not in ISO_3166_ALPHA2:
+        return False
+    return mod97_ok(compact[4:] + compact[:4])
+
+
+def is_lei(v: str) -> bool:
+    """Validate an ISO 17442 Legal Entity Identifier (Mod 97-10)."""
+    s = v.strip().upper()
+    if not _LEI_RE.match(s) or s.isdigit():
+        return False
+    return mod97_ok(s)
+
+
+def is_aba_routing(v: str) -> bool:
+    """Validate a 9-digit US ABA Routing Transit Number (prefix + 3-7-1 Mod-10)."""
+    if len(v) != 9 or not v.isdigit() or v == "000000000":
+        return False
+    if v[:2] not in _ABA_VALID_PREFIXES:
+        return False
+    d = [int(c) for c in v]
+    total = 3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8])
+    return total % 10 == 0
+
+
+def is_npi(v: str) -> bool:
+    """US National Provider Identifier: 10 digits starting with 1 or 2, Luhn('80840' + npi)."""
+    return len(v) == 10 and v.isdigit() and v[0] in ("1", "2") and luhn_ok("80840" + v)
+
+
+def is_cusip(v: str) -> bool:
+    """ANSI X9.6 9-character CUSIP modified Luhn check."""
+    s = v.strip().upper()
+    if not _CUSIP_RE.match(s):
+        return False
+    total = 0
+    for i, c in enumerate(s[:8]):
+        if c.isdigit():
+            val = int(c)
+        elif c.isalpha():
+            val = ord(c) - 55
+        else:
+            val = _CUSIP_SPECIAL.get(c, -1)
+        if val < 0:
+            return False
+        if i % 2 == 1:
+            val *= 2
+        total += (val // 10) + (val % 10)
+    return (10 - (total % 10)) % 10 == int(s[8])
+
+
+def is_isin(v: str) -> bool:
+    """ISO 6166 12-character ISIN (ISO 3166-1 alpha-2 / XS prefix + expanded Luhn)."""
+    s = v.strip().upper()
+    if not _ISIN_RE.match(s) or s[:2] not in _ISIN_PREFIXES:
+        return False
+    expanded = "".join(str(ord(c) - 55) if c.isalpha() else c for c in s)
+    return luhn_ok(expanded)
+
+
+def is_gtin(v: str) -> bool:
+    """GS1 Mod-10 check digit for GTIN-8, UPC-A (12), EAN-13, ITF-14, SSCC-18."""
+    code = re.sub(r"[\s-]", "", v.strip())
+    if len(code) not in (8, 12, 13, 14, 18) or not code.isdigit() or not code.strip("0"):
+        return False
+    total = sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(reversed(code)))
+    return total % 10 == 0
+
+
+def is_vin(v: str) -> bool:
+    """ISO 3779 17-character VIN with strict 9th-position Mod-11 check digit."""
+    s = v.strip().upper()
+    if len(s) != 17 or any(c not in _VIN_MAP for c in s):
+        return False
+    if not (any(c.isalpha() for c in s) and any(c.isdigit() for c in s)):
+        return False
+    rem = sum(_VIN_MAP[c] * w for c, w in zip(s, _VIN_WEIGHTS, strict=True)) % 11
+    expected = "X" if rem == 10 else str(rem)
+    return s[8] == expected
+
+
+def is_bic_container(v: str) -> bool:
+    """ISO 6346 11-character shipping container check digit (powers of 2 Mod-11)."""
+    s = re.sub(r"[\s-]", "", v.strip().upper())
+    if not _BIC_CONTAINER_RE.match(s):
+        return False
+
+    def _val(c: str) -> int:
+        if c.isdigit():
+            return int(c)
+        raw = ord(c) - 55  # A=10 .. Z=35; skip multiples of 11 (11, 22, 33)
+        return raw + (raw - 1) // 10
+
+    rem = sum(_val(s[i]) * (1 << i) for i in range(10)) % 11
+    return (0 if rem == 10 else rem) == int(s[10])
+
+
+def _iso7064_mod11_2_ok(digits: str) -> bool:
+    """ISO/IEC 7064 Mod 11-2 verification on a 16-character ORCID/ISNI payload."""
+    if len(digits) != 16 or not digits[:15].isdigit() or digits[15] not in "0123456789X":
+        return False
+    total = 0
+    for c in digits[:-1]:
+        total = (total + int(c)) * 2
+    rem = total % 11
+    result = (12 - rem) % 11
+    expected = "X" if result == 10 else str(result)
+    return digits[-1] == expected
+
+
+def is_orcid(v: str) -> bool:
+    """Validate a hyphenated ORCID (with optional ``https://orcid.org/`` prefix)."""
+    s = _ORCID_URL_RE.sub("", v.strip()).upper()
+    if not _ORCID_HYPHEN_RE.match(s):
+        return False
+    return _iso7064_mod11_2_ok(s.replace("-", ""))
+
+
+def is_cas_rn(v: str) -> bool:
+    """Validate a Chemical Abstracts Service (CAS) Registry Number check digit."""
+    s = v.strip()
+    if not _CAS_RN_RE.match(s):
+        return False
+    digits = s.replace("-", "")
+    check = sum(int(d) * (i + 1) for i, d in enumerate(reversed(digits[:-1]))) % 10
+    return check == int(digits[-1])
+
+
+def is_imei(v: str) -> bool:
+    """Validate a 15-digit GSMA IMEI mobile device identifier (Luhn)."""
+    compact = re.sub(r"[\s-]", "", v.strip())
+    return len(compact) == 15 and compact.isdigit() and luhn_ok(compact)
+
+
+def is_ipv4(v: str) -> bool:
+    return bool(_IPV4_RE.match(v) and all(0 <= int(p) <= 255 for p in v.split(".")))
+
+
+def is_ipv6(v: str) -> bool:
+    if ":" not in v or len(v) > 39:
+        return False
+    try:
+        ipaddress.IPv6Address(v)
+        return True
+    except ValueError:
+        return False
+
+
+def is_phone(v: str) -> bool:
+    if _DATE_OR_TIME_RE.match(v) or _PLAIN_NUMBER_RE.match(v):
+        return False
+    # Exclude structured hyphenated codes that otherwise look like 7-9 digit phones:
+    # ZIP+4 (5-4), EIN (2-7), SSN-shaped (3-2-4), hyphenated DUNS (2-3-4), CAS RN.
+    if (
+        _US_ZIP_PLUS4_RE.match(v)
+        or _EIN_HYPHEN_RE.match(v)
+        or _SSN_RE.match(v)
+        or _DUNS_RE.match(v)
+        or _CAS_RN_RE.match(v)
+    ):
+        return False
+    digits = sum(ch.isdigit() for ch in v)
+    return bool(_PHONE_RE.match(v) and 7 <= digits <= 15 and any(ch in v for ch in " +()-"))
+
+
+def is_iana_timezone(v: str) -> bool:
+    return v in _iana_timezones()
+
+
+def is_iso_date(v: str) -> bool:
+    if not _ISO_DATE_RE.match(v):
+        return False
+    try:
+        date.fromisoformat(v)
+        return True
+    except ValueError:
+        return False
+
+
+def is_iso_timestamp(v: str) -> bool:
+    if not _ISO_TS_RE.match(v):
+        return False
+    try:
+        datetime.fromisoformat(v[:-1] + "+00:00" if v.endswith("Z") else v)
+        return True
+    except ValueError:
+        return False
+
+
+def is_sha256(v: str) -> bool:
+    return bool(_SHA256_RE.match(v)) and any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
+
+
+def is_bcp47_locale(v: str) -> bool:
+    m = _BCP47_RE.match(v)
+    return bool(m and m.group(1) in ISO_639_1_LANG and m.group(2) in ISO_3166_ALPHA2)
+
+
+def is_unix_epoch(v: str) -> bool:
+    if not v.isdigit() or len(v) not in (10, 13):
+        return False
+    n = int(v)
+    if len(v) == 10:
+        return _EPOCH_SEC_MIN <= n <= _EPOCH_SEC_MAX
+    return _EPOCH_MS_MIN <= n <= _EPOCH_MS_MAX
+
+
+# ---------------------------------------------------------------------------
+# Column-level evidence hooks (satisfy prior_required specs on cryptic names)
+# ---------------------------------------------------------------------------
+
+
+def _has_zip_format_evidence(values: list[str]) -> bool:
+    """ZIP+4 hyphens or leading-zero 5-digit ZIP codes (e.g. New England / NJ)."""
+    return any(_US_ZIP_PLUS4_RE.match(v) or (len(v) == 5 and v.startswith("0")) for v in values)
+
+
+def _has_ein_hyphen_evidence(values: list[str]) -> bool:
+    """Hyphenated ``XX-XXXXXXX`` EIN format."""
+    return all(_EIN_HYPHEN_RE.match(v) is not None for v in values)
+
+
+def _has_h3_trailing_f_evidence(values: list[str]) -> bool:
+    """Low/medium-resolution H3 cells (res 0..12) always end in ``ff`` padding."""
+    return all(_H3_TRAILING_F_RE.match(v.lower()) is not None for v in values)
+
+
+CHECKSUM_VALIDATORS: dict[str, Callable[[str], bool]] = {
+    "luhn": luhn_ok,
+    "payment_card": is_payment_card,
+    "iban_mod97": is_iban,
+    "lei_mod97": is_lei,
+    "aba_rtn": is_aba_routing,
+    "npi_luhn": is_npi,
+    "cusip_luhn": is_cusip,
+    "isin_luhn": is_isin,
+    "gs1_mod10": is_gtin,
+    "vin_mod11": is_vin,
+    "iso6346_mod11": is_bic_container,
+    "iso7064_mod11_2": lambda s: _iso7064_mod11_2_ok(s.replace("-", "")),
+    "cas_mod10": is_cas_rn,
+}
+
+CUSTOM_VALIDATORS: dict[str, Callable[[str], bool]] = {
+    "ssn": is_ssn,
+    "ipv4": is_ipv4,
+    "ipv6": is_ipv6,
+    "phone": is_phone,
+    "iso_date": is_iso_date,
+    "iso_timestamp": is_iso_timestamp,
+    "iana_timezone": is_iana_timezone,
+    "bcp47_locale": is_bcp47_locale,
+    "sha256": is_sha256,
+    "unix_epoch": is_unix_epoch,
+}
+
+COLUMN_EVIDENCE_HOOKS: dict[str, Callable[[list[str]], bool]] = {
+    "us_zip_format": _has_zip_format_evidence,
+    "us_ein_hyphen": _has_ein_hyphen_evidence,
+    "h3_trailing_f": _has_h3_trailing_f_evidence,
+}
+
+
+# ---------------------------------------------------------------------------
+# Declarative YAML loader & compiled spec registry
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FingerprintSpec:
+    """Compiled specification for one standardized column type."""
+
+    spec_id: str
+    label: str
+    standard: str
+    tier: Tier
+    validator: Callable[[str], bool]
+    domain: str = "general"
+    pii_level: PiiLevel = "none"
+    is_pii: bool = False
+    pii_label: str | None = None
+    header_priors: frozenset[str] = frozenset()
+    min_samples: int = 2
+    min_distinct: int = 1
+    match_threshold: float = 0.95
+    column_evidence: Callable[[list[str]], bool] | None = None
+
+
+@dataclass(frozen=True)
+class FingerprintMatch:
+    """Result of matching a column's sampled values against the registry."""
+
+    spec_id: str
+    label: str
+    standard: str
+    tier: Tier
+    is_pii: bool
+    match_rate: float
+    matched_count: int
+    sample_count: int
+    header_matched: bool
+    domain: str = "general"
+    pii_level: PiiLevel = "none"
+
+    def summary(self) -> str:
+        """Compact, PII-free description suitable for an LLM naming payload."""
+        pct = round(self.match_rate * 100)
+        return f"{self.label} ({self.standard}; {pct}% of {self.sample_count} values)"
+
+
+def _preprocess_value(value: str, ops: tuple[str, ...]) -> str:
+    val = value
+    for op in ops:
+        if op == "trim":
+            val = val.strip()
+        elif op == "uppercase":
+            val = val.upper()
+        elif op == "lowercase":
+            val = val.lower()
+        elif op == "strip_spaces_hyphens":
+            val = re.sub(r"[\s-]", "", val)
+        elif op == "strip_url_prefix":
+            val = _ORCID_URL_RE.sub("", val)
+    return val
+
+
+def _resolve_hook(hook_spec: str | None, spec_id: str) -> Callable[[str], bool] | None:
+    if hook_spec is None:
+        return None
+    if ":" not in hook_spec:
+        raise RuntimeError(
+            f"Fingerprint '{spec_id}' has invalid validator '{hook_spec}' "
+            "(expected '<kind>:<name>')"
+        )
+    kind, rest = hook_spec.split(":", 1)
+    if kind == "checksum":
+        fn = CHECKSUM_VALIDATORS.get(rest)
+        if fn is None:
+            raise RuntimeError(f"Fingerprint '{spec_id}' references unknown checksum '{rest}'")
+        return fn
+    if kind == "func":
+        fn = CUSTOM_VALIDATORS.get(rest)
+        if fn is None:
+            raise RuntimeError(f"Fingerprint '{spec_id}' references unknown func '{rest}'")
+        return fn
+    if kind == "dict":
+        catalog = DICTIONARIES.get(rest)
+        if catalog is None:
+            raise RuntimeError(f"Fingerprint '{spec_id}' references unknown dict '{rest}'")
+        return lambda s, _cat=catalog: s in _cat  # type: ignore[misc]
+    if kind == "slice_dict":
+        parts = rest.split(":")
+        if len(parts) != 3:
+            raise RuntimeError(
+                f"Fingerprint '{spec_id}' has invalid slice_dict '{hook_spec}' "
+                "(expected 'slice_dict:<start>:<end>:<dict>')"
+            )
+        start, end, dict_name = int(parts[0]), int(parts[1]), parts[2]
+        catalog = DICTIONARIES.get(dict_name)
+        if catalog is None:
+            raise RuntimeError(f"Fingerprint '{spec_id}' references unknown dict '{dict_name}'")
+        return lambda s, _a=start, _b=end, _cat=catalog: s[_a:_b] in _cat  # type: ignore[misc]
+    raise RuntimeError(f"Fingerprint '{spec_id}' has unknown validator kind '{kind}'")
+
+
+def _compile_validator(
+    spec_id: str,
+    preprocess: tuple[str, ...],
+    regex_str: str | None,
+    hook_spec: str | None,
+) -> Callable[[str], bool]:
+    for op in preprocess:
+        if op not in _VALID_PREPROCESS_OPS:
+            raise RuntimeError(f"Fingerprint '{spec_id}' has unknown preprocess op '{op}'")
+    pattern = re.compile(regex_str) if regex_str is not None else None
+    hook = _resolve_hook(hook_spec, spec_id)
+    if pattern is None and hook is None:
+        raise RuntimeError(f"Fingerprint '{spec_id}' must define 'regex', 'validator', or both")
+
+    def _validate(raw: str) -> bool:
+        val = _preprocess_value(raw, preprocess) if preprocess else raw
+        if pattern is not None and not pattern.match(val):
+            return False
+        return hook is None or hook(val)
+
+    return _validate
+
+
+def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> FingerprintSpec:
+    spec_id = str(entry["id"])
+    tier_raw = str(entry["tier"])
+    if tier_raw not in _VALID_TIERS:
+        raise RuntimeError(f"Fingerprint '{spec_id}' has invalid tier '{tier_raw}'")
+    pii_raw = str(entry.get("pii", defaults.get("pii", "none")))
+    if pii_raw not in _VALID_PII_LEVELS:
+        raise RuntimeError(f"Fingerprint '{spec_id}' has invalid pii level '{pii_raw}'")
+
+    evidence_name = entry.get("column_evidence")
+    evidence_fn: Callable[[list[str]], bool] | None = None
+    if evidence_name is not None:
+        evidence_fn = COLUMN_EVIDENCE_HOOKS.get(str(evidence_name))
+        if evidence_fn is None:
+            raise RuntimeError(
+                f"Fingerprint '{spec_id}' references unknown column_evidence '{evidence_name}'"
+            )
+
+    raw_preprocess = entry.get("preprocess", defaults.get("preprocess", ()))
+    preprocess = tuple(str(op) for op in (raw_preprocess or ()))
+    regex_str = entry.get("regex")
+    hook_spec = entry.get("validator")
+    validator = _compile_validator(
+        spec_id,
+        preprocess,
+        str(regex_str) if regex_str is not None else None,
+        str(hook_spec) if hook_spec is not None else None,
+    )
+
+    pii_label_raw = entry.get("pii_label")
+    return FingerprintSpec(
+        spec_id=spec_id,
+        label=str(entry["label"]),
+        standard=str(entry["standard"]),
+        tier=tier_raw,  # type: ignore[arg-type]
+        validator=validator,
+        domain=str(entry.get("domain", "general")),
+        pii_level=pii_raw,  # type: ignore[arg-type]
+        is_pii=pii_raw in _PII_WITHHOLD_LEVELS,
+        pii_label=str(pii_label_raw) if pii_label_raw is not None else None,
+        header_priors=frozenset(str(h).lower() for h in (entry.get("header_priors") or ())),
+        min_samples=int(entry.get("min_samples", defaults.get("min_samples", 2))),
+        min_distinct=int(entry.get("min_distinct", defaults.get("min_distinct", 1))),
+        match_threshold=float(entry.get("match_threshold", defaults.get("match_threshold", 0.95))),
+        column_evidence=evidence_fn,
+    )
+
+
+@lru_cache(maxsize=1)
+def load_fingerprint_specs() -> tuple[FingerprintSpec, ...]:
+    """Load and compile all fingerprint specs from ``fingerprints.yaml``."""
+    try:
+        raw = (
+            _resources.files(_DATA_PACKAGE).joinpath(_REGISTRY_FILENAME).read_text(encoding="utf-8")
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"Fingerprint registry '{_REGISTRY_FILENAME}' missing from {_DATA_PACKAGE}"
+        ) from exc
+
+    data = yaml.safe_load(raw)
+    if not isinstance(data, dict) or not isinstance(data.get("fingerprints"), list):
+        raise RuntimeError(
+            f"Fingerprint registry '{_REGISTRY_FILENAME}' must define a 'fingerprints' list"
+        )
+
+    defaults = data.get("defaults") or {}
+    specs: list[FingerprintSpec] = []
+    seen_ids: set[str] = set()
+    for entry in data["fingerprints"]:
+        if not isinstance(entry, dict) or "id" not in entry:
+            raise RuntimeError(f"Malformed fingerprint entry in '{_REGISTRY_FILENAME}'")
+        spec = _compile_spec(entry, defaults)
+        if spec.spec_id in seen_ids:
+            raise RuntimeError(f"Duplicate fingerprint id '{spec.spec_id}'")
+        seen_ids.add(spec.spec_id)
+        specs.append(spec)
+    return tuple(specs)
+
+
+UNIVERSAL_SPECS: tuple[FingerprintSpec, ...] = load_fingerprint_specs()
+
+# Value-level PII specs used by pii_value_kind (order matters: more specific first).
+_VALUE_PII_SPECS: tuple[FingerprintSpec, ...] = tuple(
+    spec for spec in UNIVERSAL_SPECS if spec.is_pii and spec.pii_label is not None
+)
+
+
+def pii_value_kind(value: str) -> str | None:
+    """Return a personal-data label for one raw value, or ``None``.
+
+    Value-level personal-data detection and column fingerprinting share one
+    set of checksum and syntax validators, so they cannot disagree.
+    """
+    v = value.strip()
+    if not v:
+        return None
+    for spec in _VALUE_PII_SPECS:
+        if spec.validator(v):
+            return spec.pii_label
+    return None
+
+
+def _has_header_prior(tokens: list[str], joined: str, priors: frozenset[str]) -> bool:
+    if not priors:
+        return False
+    if any(t in priors for t in tokens):
+        return True
+    return any(p in joined for p in priors if len(p) >= 4)
+
+
+def fingerprint_column(
+    column_name: str,
+    values: Sequence[Any],
+    *,
+    table_name: str | None = None,
+    specs: Sequence[FingerprintSpec] = UNIVERSAL_SPECS,
+) -> FingerprintMatch | None:
+    """Classify a column against standardized fingerprints, or return ``None``.
+
+    Applies three-tier gating and suppresses ambiguous dictionary ties (e.g. a
+    column holding only ``CA``, ``DE``, ``IN``, ``PA`` with no header hint
+    matches both USPS states and ISO-3166 alpha-2 identically, so neither is
+    guessed).
+    """
+    cleaned = [str(v).strip() for v in values if v is not None and str(v).strip()]
+    if not cleaned:
+        return None
+    distinct_count = len(set(cleaned))
+    tokens = header_tokens(column_name)
+    joined = "_".join(tokens)
+    table_tokens = header_tokens(table_name or "")
+    all_tokens = tokens + table_tokens
+
+    tier_rank = {"checksum": 3, "prior_required": 2, "dictionary": 1}
+    candidates: list[tuple[tuple[int, int, float, int], FingerprintMatch]] = []
+
+    for spec in specs:
+        if len(cleaned) < spec.min_samples:
+            continue
+        prior = _has_header_prior(tokens, joined, spec.header_priors)
+        # Allow table-name prior only for prior_required specs on generic column names
+        if (
+            not prior
+            and spec.tier == "prior_required"
+            and tokens
+            and tokens[-1] in {"code", "id", "num", "number", "no"}
+        ):
+            prior = _has_header_prior(table_tokens, "_".join(table_tokens), spec.header_priors)
+
+        if spec.tier == "prior_required":
+            evidence_ok = bool(spec.column_evidence and spec.column_evidence(cleaned))
+            if not prior and not evidence_ok:
+                continue
+        elif spec.tier == "dictionary":
+            required_distinct = 2 if prior else spec.min_distinct
+            if distinct_count < required_distinct:
+                continue
+
+        matched = sum(1 for v in cleaned if spec.validator(v))
+        rate = matched / len(cleaned)
+        if rate < spec.match_threshold:
+            continue
+
+        # Lowercase-only ISO 639-1 shouldn't hijack generic columns without a prior
+        # unless enough distinct codes are present.
+        if spec.spec_id == "iso_language_alpha2" and not prior and distinct_count < 4:
+            continue
+
+        match = FingerprintMatch(
+            spec_id=spec.spec_id,
+            label=spec.label,
+            standard=spec.standard,
+            tier=spec.tier,
+            is_pii=spec.is_pii,
+            match_rate=rate,
+            matched_count=matched,
+            sample_count=len(cleaned),
+            header_matched=prior,
+            domain=spec.domain,
+            pii_level=spec.pii_level,
+        )
+        # Score prioritizes: (tier, header_prior, match_rate, any_header_or_table_prior).
+        # Because Python's sort is stable, YAML order breaks exact ties (more specific first).
+        score = (
+            tier_rank[spec.tier],
+            1 if prior else 0,
+            round(rate, 4),
+            1 if (prior or _has_header_prior(all_tokens, joined, spec.header_priors)) else 0,
+        )
+        candidates.append((score, match))
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    top_score, top_match = candidates[0]
+
+    # Ambiguity suppression: if two dictionary specs tie at the exact top score
+    # with no header prior breaking the tie, refuse to guess.
+    if (
+        len(candidates) > 1
+        and top_match.tier == "dictionary"
+        and not top_match.header_matched
+        and candidates[1][0] == top_score
+        and candidates[1][1].tier == "dictionary"
+    ):
+        return None
+
+    return top_match

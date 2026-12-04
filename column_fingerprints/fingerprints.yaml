@@ -1,0 +1,498 @@
+# Declarative column-fingerprint registry for schema naming & PII screening.
+#
+# Loaded by ``column_fingerprints.core`` via ``importlib.resources``.
+# Each entry separates declarative rules (preprocessing, structural regex,
+# validator/dictionary/evidence hook names, header priors, and thresholds)
+# from the deterministic checksum and dictionary evaluators in Python.
+#
+# Tiers:
+#   checksum       (Tier A) - mathematical check digits or strict RFC/ISO syntax
+#   dictionary     (Tier B) - small closed standards with distinct-count & tie guards
+#   prior_required (Tier C) - fixed-length codes gated by header prior or format evidence
+#
+# PII sensitivity levels:
+#   none | low | quasi -> is_pii = False
+#   medium | high | sensitive | critical -> is_pii = True
+#   pii_label (when set) -> returned by ``pii_value_kind`` (single-value check)
+
+version: "1.0"
+defaults:
+  pii: none
+  preprocess: [trim]
+  min_samples: 2
+  min_distinct: 1
+  match_threshold: 0.95
+
+fingerprints:
+  # ==========================================================================
+  # TIER A: CHECKSUMS & STRICT RFC/ISO SYNTAX (order = precedence on ties)
+  # ==========================================================================
+  - id: iban
+    label: "IBAN"
+    standard: "ISO 13616 / Mod 97-10"
+    domain: financial
+    tier: checksum
+    pii: critical
+    pii_label: "IBAN"
+    preprocess: [trim, uppercase, strip_spaces_hyphens]
+    regex: "^[A-Z]{2}\\d{2}[A-Z0-9]{11,30}$"
+    validator: "checksum:iban_mod97"
+    header_priors: [iban, bank, account]
+
+  - id: lei
+    label: "Legal Entity Identifier (LEI)"
+    standard: "ISO 17442 / Mod 97-10"
+    domain: legal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^[A-Z0-9]{18}\\d{2}$"
+    validator: "checksum:lei_mod97"
+    header_priors: [lei, legal, entity]
+
+  - id: isin
+    label: "ISIN Security Identifier"
+    standard: "ISO 6166 / Luhn"
+    domain: financial
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^[A-Z]{2}[A-Z0-9]{9}\\d$"
+    validator: "checksum:isin_luhn"
+    header_priors: [isin, security, instrument]
+
+  - id: payment_card
+    label: "Payment Card Number (PAN)"
+    standard: "ISO/IEC 7812 / Luhn"
+    domain: financial
+    tier: checksum
+    pii: critical
+    pii_label: "payment-card number"
+    regex: "^(?:\\d[ -]?){13,19}$"
+    validator: "checksum:payment_card"
+    header_priors: [card, pan, cc, credit, debit]
+
+  - id: email
+    label: "Email Address"
+    standard: "RFC 5322"
+    domain: identity
+    tier: checksum
+    pii: high
+    pii_label: "email address"
+    regex: "^[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}$"
+    header_priors: [email, mail, contact]
+
+  - id: ssn
+    label: "US Social Security Number"
+    standard: "SSA AAA-GG-SSSS"
+    domain: identity
+    tier: checksum
+    pii: critical
+    pii_label: "social-security number"
+    regex: "^\\d{3}-\\d{2}-\\d{4}$"
+    validator: "func:ssn"
+    header_priors: [ssn, social, tin]
+
+  - id: jwt
+    label: "JSON Web Token (JWT)"
+    standard: "RFC 7519"
+    domain: digital
+    tier: checksum
+    pii: critical
+    pii_label: "auth token"
+    regex: "^eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}$"
+    header_priors: [jwt, token, auth, bearer]
+
+  - id: uuid
+    label: "UUID / GUID"
+    standard: "RFC 4122 / 9562"
+    domain: digital
+    tier: checksum
+    pii: low
+    preprocess: [trim, lowercase]
+    regex: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    header_priors: [uuid, guid, id]
+
+  - id: ulid
+    label: "ULID"
+    standard: "ULID Crockford Base32"
+    domain: digital
+    tier: checksum
+    pii: low
+    regex: "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    header_priors: [ulid, id]
+
+  - id: orcid
+    label: "ORCID Researcher Identifier"
+    standard: "ISO 27729 / Mod 11-2"
+    domain: publishing
+    tier: checksum
+    pii: low
+    preprocess: [trim, strip_url_prefix, uppercase]
+    regex: "^\\d{4}-\\d{4}-\\d{4}-\\d{3}[0-9X]$"
+    validator: "checksum:iso7064_mod11_2"
+    header_priors: [orcid, researcher, author]
+
+  - id: url
+    label: "URL / URI"
+    standard: "RFC 3986"
+    domain: digital
+    tier: checksum
+    regex: "(?i)^(?:https?|ftp)://[^\\s/$.?#][^\\s]*$"
+    header_priors: [url, uri, link, href, website, homepage]
+
+  - id: ipv4
+    label: "IPv4 Address"
+    standard: "RFC 791"
+    domain: digital
+    tier: checksum
+    pii: high
+    pii_label: "IP address"
+    regex: "^(?:\\d{1,3}\\.){3}\\d{1,3}$"
+    validator: "func:ipv4"
+    header_priors: [ip, ipv4, ipaddress, host, addr]
+
+  - id: ipv6
+    label: "IPv6 Address"
+    standard: "RFC 4291"
+    domain: digital
+    tier: checksum
+    pii: high
+    pii_label: "IP address"
+    validator: "func:ipv6"
+    header_priors: [ip, ipv6, ipaddress, host, addr]
+
+  - id: mac_address
+    label: "MAC Address"
+    standard: "IEEE EUI-48"
+    domain: digital
+    tier: checksum
+    pii: low
+    regex: "^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$"
+    header_priors: [mac, ethernet, hwaddr]
+
+  - id: iso_timestamp
+    label: "ISO 8601 Timestamp"
+    standard: "ISO 8601 / RFC 3339"
+    domain: temporal
+    tier: checksum
+    regex: "^\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:?\\d{2})?$"
+    validator: "func:iso_timestamp"
+    header_priors: [timestamp, datetime, created, updated, at, time]
+
+  - id: iso_date
+    label: "ISO 8601 Date"
+    standard: "ISO 8601 YYYY-MM-DD"
+    domain: temporal
+    tier: checksum
+    regex: "^\\d{4}-\\d{2}-\\d{2}$"
+    validator: "func:iso_date"
+    header_priors: [date, day, dob, birth, start, end]
+
+  - id: iana_timezone
+    label: "IANA Time Zone"
+    standard: "IANA tzdb"
+    domain: temporal
+    tier: checksum
+    validator: "func:iana_timezone"
+    header_priors: [tz, timezone, zone]
+
+  - id: bcp47_locale
+    label: "BCP 47 Locale Tag"
+    standard: "BCP 47"
+    domain: digital
+    tier: checksum
+    regex: "^[a-z]{2}(?:-[A-Z][a-z]{3})?-[A-Z]{2}$"
+    validator: "func:bcp47_locale"
+    header_priors: [locale, lang, language, culture]
+
+  - id: vin
+    label: "Vehicle Identification Number (VIN)"
+    standard: "ISO 3779 / Mod 11"
+    domain: automotive
+    tier: checksum
+    pii: medium
+    preprocess: [trim, uppercase]
+    regex: "^[A-HJ-NPR-Z0-9]{17}$"
+    validator: "checksum:vin_mod11"
+    header_priors: [vin, vehicle, chassis]
+
+  - id: bic_container
+    label: "Shipping Container Number"
+    standard: "ISO 6346 / Mod 11"
+    domain: logistics
+    tier: checksum
+    preprocess: [trim, uppercase, strip_spaces_hyphens]
+    regex: "^[A-Z]{3}[UJZ]\\d{7}$"
+    validator: "checksum:iso6346_mod11"
+    header_priors: [container, cntr, bic]
+
+  - id: cas_rn
+    label: "CAS Registry Number"
+    standard: "CAS Mod-10"
+    domain: chemistry
+    tier: checksum
+    regex: "^\\d{2,7}-\\d{2}-\\d$"
+    validator: "checksum:cas_mod10"
+    header_priors: [cas, casrn, chemical]
+
+  - id: ca_postal
+    label: "Canadian Postal Code"
+    standard: "Canada Post A1A 1A1"
+    domain: geographic
+    tier: checksum
+    pii: quasi
+    preprocess: [trim, uppercase]
+    regex: "^[ABCEGHJ-NPRSTVXY]\\d[ABCEGHJ-NPRSTV-Z][ -]?\\d[ABCEGHJ-NPRSTV-Z]\\d$"
+    min_samples: 3
+    header_priors: [postal, postcode, zip, zipcode, fsa]
+
+  - id: uk_postal
+    label: "UK Postal Code"
+    standard: "BS 7666"
+    domain: geographic
+    tier: checksum
+    pii: quasi
+    preprocess: [trim, uppercase]
+    regex: "^(?:GIR ?0AA|[A-PR-UWYZ](?:\\d{1,2}|[A-HK-Y]\\d{1,2}|[A-HK-Y]\\d[ABEHMNPRV-Y]|\\d[A-HJKPS-UW]) ?\\d[ABD-HJLNP-UW-Z]{2})$"
+    min_samples: 3
+    header_priors: [postal, postcode, zip, zipcode]
+
+  - id: semver
+    label: "Semantic Version"
+    standard: "SemVer 2.0.0"
+    domain: digital
+    tier: checksum
+    regex: "^v?(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    min_samples: 3
+    header_priors: [version, ver, semver, release]
+
+  - id: hex_color
+    label: "Hex Color Code"
+    standard: "CSS #RRGGBB"
+    domain: digital
+    tier: checksum
+    regex: "^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$"
+    min_samples: 3
+    header_priors: [color, colour, hex, rgb, bg, fg]
+
+  - id: sha256_hash
+    label: "SHA-256 Hex Digest"
+    standard: "FIPS 180-4"
+    domain: digital
+    tier: checksum
+    regex: "^[0-9a-fA-F]{64}$"
+    validator: "func:sha256"
+    header_priors: [sha, sha256, hash, digest, checksum]
+
+  - id: phone
+    label: "Phone Number"
+    standard: "E.164 / NANP"
+    domain: telecom
+    tier: checksum
+    pii: high
+    pii_label: "phone number"
+    validator: "func:phone"
+    min_samples: 3
+    header_priors: [phone, tel, telephone, mobile, cell, fax, msisdn]
+
+  # ==========================================================================
+  # TIER B: CLOSED STANDARD DICTIONARIES (case-preserving, distinct-gated)
+  # ==========================================================================
+  - id: us_state_code
+    label: "US State / Territory Code"
+    standard: "USPS 2-letter"
+    domain: geographic
+    tier: dictionary
+    pii: low
+    regex: "^[A-Z]{2}$"
+    validator: "dict:usps_states"
+    min_samples: 3
+    min_distinct: 4
+    header_priors: [state, st, usps, region, territory, jurisdiction]
+
+  - id: ca_province_code
+    label: "Canadian Province / Territory Code"
+    standard: "Canada Post 2-letter"
+    domain: geographic
+    tier: dictionary
+    pii: low
+    regex: "^[A-Z]{2}$"
+    validator: "dict:ca_provinces"
+    min_samples: 3
+    min_distinct: 4
+    header_priors: [province, prov, territory]
+
+  - id: iso_country_alpha2
+    label: "ISO Country Code (Alpha-2)"
+    standard: "ISO 3166-1 alpha-2"
+    domain: geographic
+    tier: dictionary
+    regex: "^[A-Z]{2}$"
+    validator: "dict:iso3166_alpha2"
+    min_samples: 3
+    min_distinct: 4
+    header_priors: [country, ctry, cntry, nation, iso, iso2, cc]
+
+  - id: iso_country_alpha3
+    label: "ISO Country Code (Alpha-3)"
+    standard: "ISO 3166-1 alpha-3"
+    domain: geographic
+    tier: dictionary
+    regex: "^[A-Z]{3}$"
+    validator: "dict:iso3166_alpha3"
+    min_samples: 3
+    min_distinct: 4
+    header_priors: [country, ctry, cntry, nation, iso, iso3]
+
+  - id: iso_currency
+    label: "ISO Currency Code"
+    standard: "ISO 4217"
+    domain: financial
+    tier: dictionary
+    regex: "^[A-Z]{3}$"
+    validator: "dict:iso4217_currency"
+    min_samples: 3
+    min_distinct: 3
+    header_priors: [currency, curr, ccy, fx]
+
+  - id: iso_language_alpha2
+    label: "ISO Language Code"
+    standard: "ISO 639-1"
+    domain: digital
+    tier: dictionary
+    regex: "^[a-z]{2}$"
+    validator: "dict:iso639_1_lang"
+    min_samples: 3
+    min_distinct: 4
+    header_priors: [lang, language, locale]
+
+  # ==========================================================================
+  # TIER C: PRIOR- OR FORMAT-GATED FIXED-LENGTH CODES
+  # ==========================================================================
+  - id: aba_routing
+    label: "US ABA Routing Number"
+    standard: "ABA RTN"
+    domain: financial
+    tier: prior_required
+    pii: high
+    regex: "^\\d{9}$"
+    validator: "checksum:aba_rtn"
+    header_priors: [aba, rtn, routing, transit]
+
+  - id: cusip
+    label: "CUSIP Security Identifier"
+    standard: "ANSI X9.6 / Luhn"
+    domain: financial
+    tier: prior_required
+    preprocess: [trim, uppercase]
+    regex: "^[0-9A-Z*@#]{8}\\d$"
+    validator: "checksum:cusip_luhn"
+    header_priors: [cusip, secid, security]
+
+  - id: npi
+    label: "US National Provider Identifier (NPI)"
+    standard: "CMS NPI / Luhn"
+    domain: healthcare
+    tier: prior_required
+    pii: low
+    regex: "^[12]\\d{9}$"
+    validator: "checksum:npi_luhn"
+    header_priors: [npi, provider, prescriber, clinician, physician]
+
+  - id: icd10_cm
+    label: "ICD-10-CM Diagnosis Code"
+    standard: "WHO / CMS ICD-10-CM"
+    domain: healthcare
+    tier: prior_required
+    pii: sensitive
+    preprocess: [trim, uppercase]
+    regex: "^[A-TV-Z]\\d[0-9AB](?:\\.[0-9A-TV-Z]{1,4})?$"
+    header_priors: [icd, icd10, dx, diagnosis, diag]
+
+  - id: swift_bic
+    label: "SWIFT / BIC Code"
+    standard: "ISO 9362"
+    domain: financial
+    tier: prior_required
+    regex: "^[A-Z]{4}[A-Z]{2}[A-Z2-9][A-NP-Z0-9](?:[A-Z0-9]{3})?$"
+    validator: "slice_dict:4:6:iso3166_alpha2"
+    header_priors: [swift, bic, bank]
+
+  - id: gtin
+    label: "GTIN / UPC / EAN Barcode"
+    standard: "GS1 Mod-10"
+    domain: retail
+    tier: prior_required
+    preprocess: [trim, strip_spaces_hyphens]
+    regex: "^(?:\\d{8}|\\d{12,14}|\\d{18})$"
+    validator: "checksum:gs1_mod10"
+    header_priors: [gtin, upc, ean, barcode, gtin8, gtin12, gtin13, gtin14, sscc]
+
+  - id: us_zip
+    label: "US ZIP / ZIP+4 Code"
+    standard: "USPS ZIP"
+    domain: geographic
+    tier: prior_required
+    pii: quasi
+    regex: "^(?!000)\\d{5}(?:-\\d{4})?$"
+    min_samples: 3
+    column_evidence: us_zip_format
+    header_priors: [zip, zipcode, postal, postcode]
+
+  - id: us_ein
+    label: "US Employer Identification Number (EIN)"
+    standard: "IRS XX-XXXXXXX"
+    domain: legal
+    tier: prior_required
+    pii: high
+    regex: "^(?:\\d{2}-\\d{7}|\\d{9})$"
+    validator: "slice_dict:0:2:irs_ein_prefix2"
+    column_evidence: us_ein_hyphen
+    header_priors: [ein, fein, tin, tax, taxid]
+
+  - id: us_sam_uei
+    label: "SAM.gov Unique Entity ID (UEI)"
+    standard: "GSA SAM.gov 12-char"
+    domain: legal
+    tier: prior_required
+    preprocess: [trim, uppercase]
+    regex: "^[1-9A-HJ-NP-Z](?!.*\\d{9})[0-9A-HJ-NP-Z]{11}$"
+    header_priors: [uei, sam, samuei, vendoruei]
+
+  - id: duns
+    label: "DUNS Number"
+    standard: "Dun & Bradstreet 9-digit"
+    domain: legal
+    tier: prior_required
+    regex: "^(?:\\d{9}|\\d{2}-\\d{3}-\\d{4})$"
+    header_priors: [duns, dunsnumber, dunsnum, bradstreet]
+
+  - id: h3_index
+    label: "Uber H3 Spatial Index"
+    standard: "Uber H3 64-bit hex"
+    domain: geographic
+    tier: prior_required
+    preprocess: [trim, lowercase]
+    regex: "^8[0-9a-f]{14}$"
+    column_evidence: h3_trailing_f
+    header_priors: [h3, h3index, hexid, cellid, spatial]
+
+  - id: imei
+    label: "IMEI Mobile Device Identifier"
+    standard: "GSMA / Luhn"
+    domain: telecom
+    tier: prior_required
+    pii: high
+    preprocess: [trim, strip_spaces_hyphens]
+    regex: "^\\d{15}$"
+    validator: "checksum:luhn"
+    header_priors: [imei, handset, tac]
+
+  - id: unix_epoch
+    label: "Unix Epoch Timestamp"
+    standard: "POSIX seconds/ms"
+    domain: temporal
+    tier: prior_required
+    regex: "^(?:\\d{10}|\\d{13})$"
+    validator: "func:unix_epoch"
+    min_samples: 3
+    header_priors: [epoch, unix, timestamp, ts, time, created, updated]

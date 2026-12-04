@@ -1,0 +1,127 @@
+# column-fingerprints
+
+Recognise standard identifiers, codes and formats from a sample of a column's values: an
+IBAN, an ISIN, a vehicle identification number, an ISO country code, a UUID, an ISO 8601
+date, and 40 more. Where a standard has a check digit, the check digit is verified, so a
+column of random 12-character strings is not called an ISIN.
+
+It works on plain strings, so it serves any source: a SQL table, a CSV file, or a field
+in a document database. It needs only PyYAML and `tzdata`.
+
+```bash
+pip install column-fingerprints
+```
+
+## Use
+
+Name the type a column holds:
+
+```python
+from column_fingerprints import fingerprint_column
+
+match = fingerprint_column("account", ["GB82WEST12345698765432", "DE89370400440532013000"])
+match.spec_id    # "iban"
+match.standard   # "ISO 13616 / Mod 97-10"
+match.is_pii     # True
+match.summary()  # "IBAN (ISO 13616 / Mod 97-10; 100% of 2 values)"
+```
+
+`fingerprint_column` returns `None` when no type is clear. `summary()` names the type
+without repeating any value, so it can describe a column whose values must not be shown,
+for example in a prompt to a language model.
+
+Check one value for personal data:
+
+```python
+from column_fingerprints import pii_value_kind
+
+pii_value_kind("123-45-6789")   # "social-security number"
+pii_value_kind("000-45-6789")   # None: area 000 is never issued
+```
+
+How many such values make a column sensitive is the caller's decision.
+
+## How it avoids false matches
+
+Each type sits in one of three tiers:
+
+| Tier | What it takes to match |
+| --- | --- |
+| `checksum` | A check digit or a strict syntax (RFC, ISO). At least 95% of the values must pass. |
+| `dictionary` | A small closed list, such as ISO 4217 currencies. At least 95% must be on the list and enough distinct values must appear. When two lists fit equally (`CA`, `DE`, `IN` are both US states and countries) and the column name does not settle it, no type is returned. |
+| `prior_required` | A fixed-length code that ordinary numbers also fit, such as a 9-digit routing number or a 5-digit ZIP code. The column name must say so (`routing`, `zip`), or the values must carry the format's own mark (ZIP+4, a leading zero, a hyphenated EIN). |
+
+## Types
+
+| Type | Standard | Tier | Personal data |
+| --- | --- | --- | --- |
+| IBAN | ISO 13616 / Mod 97-10 | checksum | critical |
+| Legal Entity Identifier (LEI) | ISO 17442 / Mod 97-10 | checksum | none |
+| ISIN Security Identifier | ISO 6166 / Luhn | checksum | none |
+| Payment Card Number (PAN) | ISO/IEC 7812 / Luhn | checksum | critical |
+| Email Address | RFC 5322 | checksum | high |
+| US Social Security Number | SSA AAA-GG-SSSS | checksum | critical |
+| JSON Web Token (JWT) | RFC 7519 | checksum | critical |
+| UUID / GUID | RFC 4122 / 9562 | checksum | low |
+| ULID | ULID Crockford Base32 | checksum | low |
+| ORCID Researcher Identifier | ISO 27729 / Mod 11-2 | checksum | low |
+| URL / URI | RFC 3986 | checksum | none |
+| IPv4 Address | RFC 791 | checksum | high |
+| IPv6 Address | RFC 4291 | checksum | high |
+| MAC Address | IEEE EUI-48 | checksum | low |
+| ISO 8601 Timestamp | ISO 8601 / RFC 3339 | checksum | none |
+| ISO 8601 Date | ISO 8601 YYYY-MM-DD | checksum | none |
+| IANA Time Zone | IANA tzdb | checksum | none |
+| BCP 47 Locale Tag | BCP 47 | checksum | none |
+| Vehicle Identification Number (VIN) | ISO 3779 / Mod 11 | checksum | medium |
+| Shipping Container Number | ISO 6346 / Mod 11 | checksum | none |
+| CAS Registry Number | CAS Mod-10 | checksum | none |
+| Canadian Postal Code | Canada Post A1A 1A1 | checksum | quasi |
+| UK Postal Code | BS 7666 | checksum | quasi |
+| Semantic Version | SemVer 2.0.0 | checksum | none |
+| Hex Color Code | CSS #RRGGBB | checksum | none |
+| SHA-256 Hex Digest | FIPS 180-4 | checksum | none |
+| Phone Number | E.164 / NANP | checksum | high |
+| US State / Territory Code | USPS 2-letter | dictionary | low |
+| Canadian Province / Territory Code | Canada Post 2-letter | dictionary | low |
+| ISO Country Code (Alpha-2) | ISO 3166-1 alpha-2 | dictionary | none |
+| ISO Country Code (Alpha-3) | ISO 3166-1 alpha-3 | dictionary | none |
+| ISO Currency Code | ISO 4217 | dictionary | none |
+| ISO Language Code | ISO 639-1 | dictionary | none |
+| US ABA Routing Number | ABA RTN | prior_required | high |
+| CUSIP Security Identifier | ANSI X9.6 / Luhn | prior_required | none |
+| US National Provider Identifier (NPI) | CMS NPI / Luhn | prior_required | low |
+| ICD-10-CM Diagnosis Code | WHO / CMS ICD-10-CM | prior_required | sensitive |
+| SWIFT / BIC Code | ISO 9362 | prior_required | none |
+| GTIN / UPC / EAN Barcode | GS1 Mod-10 | prior_required | none |
+| US ZIP / ZIP+4 Code | USPS ZIP | prior_required | quasi |
+| US Employer Identification Number (EIN) | IRS XX-XXXXXXX | prior_required | high |
+| SAM.gov Unique Entity ID (UEI) | GSA SAM.gov 12-char | prior_required | none |
+| DUNS Number | Dun & Bradstreet 9-digit | prior_required | none |
+| Uber H3 Spatial Index | Uber H3 64-bit hex | prior_required | none |
+| IMEI Mobile Device Identifier | GSMA / Luhn | prior_required | high |
+| Unix Epoch Timestamp | POSIX seconds/ms | prior_required | none |
+
+Personal-data levels `medium` and above set `is_pii`. Those with a label (IBAN, payment
+card, email, SSN, JWT, IP address, phone) are also what `pii_value_kind` reports.
+
+## Adding a type
+
+The rules are in `column_fingerprints/fingerprints.yaml`: a regular expression, a
+validator name, header words that count as a hint, and the thresholds. Validators,
+check-digit routines and code lists are in `column_fingerprints/core.py`. A rule that
+names a validator, list or hook that does not exist fails at import, not at match time.
+Add a test for the values it must match and for the look-alikes it must not.
+
+## Development
+
+```bash
+python -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/ruff check . && .venv/bin/mypy && .venv/bin/pytest -q
+```
+
+Releases: see [docs/RELEASING.md](docs/RELEASING.md).
+
+## Licence
+
+Apache 2.0.

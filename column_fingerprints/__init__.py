@@ -1,0 +1,53 @@
+"""Recognise standard identifiers, codes and formats from a column's values.
+
+Two entry points:
+
+* :func:`fingerprint_column` names the standard type a column holds (an IBAN,
+  an ISO 3166 country code, a UUID, ...) from a sample of its values and its
+  name, or returns ``None``.
+* :func:`pii_value_kind` labels one value as personal data, or returns ``None``.
+
+The single-value validators (``is_iban``, ``is_vin``, ...) are in
+:mod:`column_fingerprints.core`.
+"""
+
+from __future__ import annotations
+
+from column_fingerprints.core import (
+    CHECKSUM_VALIDATORS,
+    COLUMN_EVIDENCE_HOOKS,
+    CUSTOM_VALIDATORS,
+    DICTIONARIES,
+    UNIVERSAL_SPECS,
+    FingerprintMatch,
+    FingerprintSpec,
+    PiiLevel,
+    Tier,
+    fingerprint_column,
+    header_tokens,
+    load_fingerprint_specs,
+    luhn_ok,
+    mod97_ok,
+    pii_value_kind,
+)
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "CHECKSUM_VALIDATORS",
+    "COLUMN_EVIDENCE_HOOKS",
+    "CUSTOM_VALIDATORS",
+    "DICTIONARIES",
+    "UNIVERSAL_SPECS",
+    "FingerprintMatch",
+    "FingerprintSpec",
+    "PiiLevel",
+    "Tier",
+    "__version__",
+    "fingerprint_column",
+    "header_tokens",
+    "load_fingerprint_specs",
+    "luhn_ok",
+    "mod97_ok",
+    "pii_value_kind",
+]

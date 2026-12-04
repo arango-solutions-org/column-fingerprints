@@ -1,0 +1,91 @@
+[build-system]
+# Pinned below 1.32: that release emits Metadata-Version 2.5, which twine
+# rejects, so the artifact could not be validated or uploaded. Lift the pin
+# once twine and PyPI accept 2.5.
+requires = ["hatchling<1.32"]
+build-backend = "hatchling.build"
+
+[project]
+name = "column-fingerprints"
+dynamic = ["version"]
+description = "Recognise standard identifiers, codes and formats (IBAN, ISIN, VIN, ISO country codes, UUIDs, ...) from a column's sampled values, with check digits where the standard has them."
+readme = "README.md"
+# 3.11: date.fromisoformat and datetime.fromisoformat accept more forms from
+# 3.11 on, and the ISO 8601 detectors are written against that behaviour.
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Arthur Keen" }]
+keywords = [
+    "schema",
+    "profiling",
+    "data-profiling",
+    "semantic-types",
+    "pii",
+    "checksum",
+    "iban",
+    "isin",
+    "iso-3166",
+    "ontology",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pyyaml>=6.0",
+    # The IANA time zone detector reads zoneinfo.available_timezones(). Slim
+    # container images ship no system time zone database, where that set is
+    # empty and every time zone column would go unrecognised; tzdata fills it.
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.15", "mypy>=2.4", "types-PyYAML>=6.0", "build>=1.2", "twine>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/arango-solutions-org/column-fingerprints"
+Repository = "https://github.com/arango-solutions-org/column-fingerprints"
+Issues = "https://github.com/arango-solutions-org/column-fingerprints/issues"
+Changelog = "https://github.com/arango-solutions-org/column-fingerprints/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "column_fingerprints/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["column_fingerprints"]
+
+# An explicit list: hatch's default sdist takes every file .gitignore does not
+# exclude, including local notes and caches.
+[tool.hatch.build.targets.sdist]
+include = [
+    "column_fingerprints/",
+    "tests/",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["column_fingerprints"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
