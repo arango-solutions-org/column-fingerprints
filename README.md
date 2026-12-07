@@ -41,6 +41,20 @@ pii_value_kind("000-45-6789")   # None: area 000 is never issued
 
 How many such values make a column sensitive is the caller's decision.
 
+Read the rule behind a match, to restate it elsewhere (a SHACL shape, a database CHECK):
+
+```python
+from column_fingerprints import spec_by_id
+
+rule = spec_by_id("iso_currency")
+rule.regex        # "^[A-Z]{3}$", Python syntax, applied after rule.preprocess
+rule.preprocess   # ("trim",)
+"USD" in rule.codes  # True: the closed list a whole value must be on
+```
+
+`codes` is `None` unless the whole value must be on a list. A check digit is not
+restated anywhere; the rule's `standard` names it.
+
 ## How it avoids false matches
 
 Each type sits in one of three tiers:

@@ -604,6 +604,19 @@ class FingerprintSpec:
     min_distinct: int = 1
     match_threshold: float = 0.95
     column_evidence: Callable[[list[str]], bool] | None = None
+    #: The rule as written, for callers that restate it elsewhere (a SHACL
+    #: shape, a database CHECK). ``regex`` is Python syntax and applies to a
+    #: value after ``preprocess``; ``dictionary`` names the closed code list a
+    #: ``dict:`` validator checks the whole value against (``None`` for any
+    #: other validator, including ``slice_dict:``, which checks only a part).
+    regex: str | None = None
+    preprocess: tuple[str, ...] = ()
+    dictionary: str | None = None
+
+    @property
+    def codes(self) -> frozenset[str] | None:
+        """The closed code list a value must be on, or ``None``."""
+        return DICTIONARIES.get(self.dictionary) if self.dictionary else None
 
 
 @dataclass(frozen=True)
@@ -751,6 +764,13 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         min_distinct=int(entry.get("min_distinct", defaults.get("min_distinct", 1))),
         match_threshold=float(entry.get("match_threshold", defaults.get("match_threshold", 0.95))),
         column_evidence=evidence_fn,
+        regex=str(regex_str) if regex_str is not None else None,
+        preprocess=preprocess,
+        dictionary=(
+            str(hook_spec).split(":", 1)[1]
+            if hook_spec is not None and str(hook_spec).startswith("dict:")
+            else None
+        ),
     )
 
 
@@ -787,6 +807,13 @@ def load_fingerprint_specs() -> tuple[FingerprintSpec, ...]:
 
 
 UNIVERSAL_SPECS: tuple[FingerprintSpec, ...] = load_fingerprint_specs()
+_SPECS_BY_ID: dict[str, FingerprintSpec] = {spec.spec_id: spec for spec in UNIVERSAL_SPECS}
+
+
+def spec_by_id(spec_id: str) -> FingerprintSpec | None:
+    """The rule a match's ``spec_id`` names, or ``None`` if there is none."""
+    return _SPECS_BY_ID.get(spec_id)
+
 
 # Value-level PII specs used by pii_value_kind (order matters: more specific first).
 _VALUE_PII_SPECS: tuple[FingerprintSpec, ...] = tuple(

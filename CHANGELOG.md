@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1 (2026-12-07)
+
+- A rule now keeps what it was built from: `FingerprintSpec.regex` (Python syntax,
+  applied after preprocessing), `preprocess`, and `dictionary`, the closed code list a
+  whole value must be on, with the list itself as `codes`. A caller can restate a rule
+  elsewhere, for example as a SHACL shape, without reading the rules file.
+- `spec_by_id`: the rule behind a match's `spec_id`.
+- No rule and no result changed.
+
 ## 0.1.0 (2026-12-04)
 
 First release. Moved out of Arango-OntoExract, where it named column types for schema

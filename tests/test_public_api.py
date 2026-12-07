@@ -67,3 +67,54 @@ def test_a_match_summary_repeats_no_value() -> None:
     assert match.spec_id == "iban"
     summary = match.summary()
     assert all(v not in summary for v in values)
+
+
+def test_a_rule_keeps_its_regex_and_preprocessing() -> None:
+    spec = cf.spec_by_id("iban")
+    assert spec is not None
+    assert spec.regex == r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$"
+    assert spec.preprocess == ("trim", "uppercase", "strip_spaces_hyphens")
+    assert spec.dictionary is None
+    assert spec.codes is None
+
+
+def test_a_rule_without_its_own_preprocessing_takes_the_default() -> None:
+    spec = cf.spec_by_id("email")
+    assert spec is not None
+    assert spec.preprocess == ("trim",)
+
+
+def test_a_code_list_rule_names_its_list() -> None:
+    spec = cf.spec_by_id("iso_currency")
+    assert spec is not None
+    assert spec.dictionary == "iso4217_currency"
+    assert spec.codes is not None
+    assert "USD" in spec.codes
+    assert spec.codes == cf.DICTIONARIES["iso4217_currency"]
+
+
+def test_a_partial_code_list_check_is_not_a_code_list() -> None:
+    # SWIFT/BIC checks only characters 5-6 against ISO 3166; the whole value
+    # is not on that list, so a caller must not restate it as one.
+    spec = cf.spec_by_id("swift_bic")
+    assert spec is not None
+    assert spec.dictionary is None
+    assert spec.codes is None
+
+
+def test_a_rule_with_only_a_validator_has_no_regex() -> None:
+    spec = cf.spec_by_id("ipv6")
+    assert spec is not None
+    assert spec.regex is None
+
+
+def test_an_unknown_rule_is_none() -> None:
+    assert cf.spec_by_id("no_such_rule") is None
+
+
+def test_every_match_names_a_rule() -> None:
+    match = cf.fingerprint_column("currency", ["USD", "EUR", "GBP", "JPY", "USD"])
+    assert match is not None
+    spec = cf.spec_by_id(match.spec_id)
+    assert spec is not None
+    assert spec.label == match.label

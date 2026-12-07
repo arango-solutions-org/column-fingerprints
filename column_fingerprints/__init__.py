@@ -7,6 +7,10 @@ Two entry points:
   name, or returns ``None``.
 * :func:`pii_value_kind` labels one value as personal data, or returns ``None``.
 
+:func:`spec_by_id` returns the rule behind a match, with its regex,
+preprocessing and code list, for callers that restate it (a SHACL shape, a
+database CHECK).
+
 The single-value validators (``is_iban``, ``is_vin``, ...) are in
 :mod:`column_fingerprints.core`.
 """
@@ -29,9 +33,10 @@ from column_fingerprints.core import (
     luhn_ok,
     mod97_ok,
     pii_value_kind,
+    spec_by_id,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "CHECKSUM_VALIDATORS",
@@ -50,4 +55,5 @@ __all__ = [
     "luhn_ok",
     "mod97_ok",
     "pii_value_kind",
+    "spec_by_id",
 ]
