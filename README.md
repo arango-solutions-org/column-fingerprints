@@ -52,8 +52,18 @@ rule.preprocess   # ("trim",)
 "USD" in rule.codes  # True: the closed list a whole value must be on
 ```
 
-`codes` is `None` unless the whole value must be on a list. A check digit is not
-restated anywhere; the rule's `standard` names it.
+`codes` is `None` unless the whole value must be on a list. Check `fully_expressed`
+before restating a rule: when it is `False`, the rule also runs a check that `regex` and
+`codes` do not carry, such as a check digit, a range or a check of part of the value.
+`validator_hook` names that check (`"checksum:iban_mod97"`, `"func:phone"`) and
+`standard` names the standard it comes from. A rule restated from `regex` alone accepts
+values this one rejects.
+
+```python
+iban = spec_by_id("iban")
+iban.fully_expressed  # False
+iban.validator_hook   # "checksum:iban_mod97"
+```
 
 ## How it avoids false matches
 

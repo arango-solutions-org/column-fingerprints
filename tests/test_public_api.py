@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import re
 
 import pytest
 
@@ -106,6 +107,67 @@ def test_a_rule_with_only_a_validator_has_no_regex() -> None:
     spec = cf.spec_by_id("ipv6")
     assert spec is not None
     assert spec.regex is None
+    assert spec.validator_hook == "func:ipv6"
+    assert not spec.fully_expressed
+
+
+def test_a_rule_with_a_check_digit_says_its_regex_is_not_the_whole_rule() -> None:
+    spec = cf.spec_by_id("iban")
+    assert spec is not None
+    assert spec.validator_hook == "checksum:iban_mod97"
+    assert not spec.fully_expressed
+    # The regex alone accepts a wrong check digit that the rule rejects.
+    bad_check_digit = "GB83WEST12345698765432"
+    assert spec.regex is not None
+    assert re.match(spec.regex, bad_check_digit)
+    assert not spec.validator(bad_check_digit)
+
+
+def test_a_code_list_rule_is_fully_expressed() -> None:
+    spec = cf.spec_by_id("iso_currency")
+    assert spec is not None
+    assert spec.validator_hook == "dict:iso4217_currency"
+    assert spec.fully_expressed
+
+
+def test_iana_time_zones_are_a_code_list() -> None:
+    spec = cf.spec_by_id("iana_timezone")
+    assert spec is not None
+    assert spec.fully_expressed
+    assert spec.codes is not None
+    assert "Europe/London" in spec.codes
+    assert "UTC" in spec.codes
+    assert "EST" not in spec.codes
+    assert all(spec.validator(tz) == (tz in spec.codes) for tz in ("Asia/Tokyo", "Mars/Base"))
+
+
+@pytest.mark.parametrize("spec", cf.UNIVERSAL_SPECS, ids=lambda s: s.spec_id)
+def test_fully_expressed_means_no_check_beyond_regex_and_codes(spec: cf.FingerprintSpec) -> None:
+    hook = spec.validator_hook
+    assert spec.fully_expressed == (hook is None or hook.startswith("dict:"))
+    assert (spec.codes is not None) == (spec.dictionary is not None)
+
+
+def test_codes_are_the_list_the_validator_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = cf.spec_by_id("iso_currency")
+    assert spec is not None
+    monkeypatch.setitem(cf.DICTIONARIES, "iso4217_currency", frozenset({"ZZZ"}))
+    assert spec.codes is not None
+    assert "USD" in spec.codes
+    assert spec.validator("USD")
+
+
+def test_a_hand_built_spec_is_not_fully_expressed_and_takes_its_codes() -> None:
+    spec = cf.FingerprintSpec(
+        spec_id="custom",
+        label="Custom",
+        standard="none",
+        tier="dictionary",
+        validator=lambda s: s in cf.DICTIONARIES["usps_states"],
+        dictionary="usps_states",
+    )
+    assert not spec.fully_expressed
+    assert spec.codes == cf.DICTIONARIES["usps_states"]
 
 
 def test_an_unknown_rule_is_none() -> None:

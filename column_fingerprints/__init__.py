@@ -1,15 +1,14 @@
 """Recognise standard identifiers, codes and formats from a column's values.
 
-Two entry points:
+Entry points:
 
 * :func:`fingerprint_column` names the standard type a column holds (an IBAN,
   an ISO 3166 country code, a UUID, ...) from a sample of its values and its
   name, or returns ``None``.
 * :func:`pii_value_kind` labels one value as personal data, or returns ``None``.
-
-:func:`spec_by_id` returns the rule behind a match, with its regex,
-preprocessing and code list, for callers that restate it (a SHACL shape, a
-database CHECK).
+* :func:`spec_by_id` returns the rule behind a match, with its regex,
+  preprocessing and code list, for callers that restate it (a SHACL shape, a
+  database CHECK). ``fully_expressed`` says whether those are the whole rule.
 
 The single-value validators (``is_iban``, ``is_vin``, ...) are in
 :mod:`column_fingerprints.core`.
@@ -36,7 +35,7 @@ from column_fingerprints.core import (
     spec_by_id,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "CHECKSUM_VALIDATORS",

@@ -174,6 +174,13 @@ _ABA_VALID_PREFIXES: frozenset[str] = frozenset(
 # Valid ISO 6166 ISIN prefixes: ISO 3166-1 alpha-2 plus XS (Euroclear/Clearstream).
 _ISIN_PREFIXES: frozenset[str] = ISO_3166_ALPHA2 | frozenset({"XS"})
 
+
+@lru_cache(maxsize=1)
+def _iana_timezones() -> frozenset[str]:
+    """Canonical ``Area/Location`` IANA time zones (plus ``UTC``)."""
+    return frozenset(tz for tz in available_timezones() if "/" in tz or tz == "UTC")
+
+
 DICTIONARIES: dict[str, frozenset[str]] = {
     "iso3166_alpha2": ISO_3166_ALPHA2,
     "iso3166_alpha3": ISO_3166_ALPHA3,
@@ -182,13 +189,8 @@ DICTIONARIES: dict[str, frozenset[str]] = {
     "ca_provinces": CA_PROVINCE_CODES,
     "iso639_1_lang": ISO_639_1_LANG,
     "irs_ein_prefix2": _EIN_VALID_PREFIXES,
+    "iana_timezone": _iana_timezones(),
 }
-
-
-@lru_cache(maxsize=1)
-def _iana_timezones() -> frozenset[str]:
-    """Canonical ``Area/Location`` IANA time zones (plus ``UTC``)."""
-    return frozenset(tz for tz in available_timezones() if "/" in tz or tz == "UTC")
 
 
 # ---------------------------------------------------------------------------
@@ -608,15 +610,24 @@ class FingerprintSpec:
     #: shape, a database CHECK). ``regex`` is Python syntax and applies to a
     #: value after ``preprocess``; ``dictionary`` names the closed code list a
     #: ``dict:`` validator checks the whole value against (``None`` for any
-    #: other validator, including ``slice_dict:``, which checks only a part).
+    #: other validator, including ``slice_dict:``, which checks only a part),
+    #: and ``codes`` is that list, the same set the validator checks.
     regex: str | None = None
     preprocess: tuple[str, ...] = ()
     dictionary: str | None = None
+    codes: frozenset[str] | None = None
+    #: The validator as the rules file names it (``"checksum:iban_mod97"``,
+    #: ``"func:phone"``, ``"dict:iso4217_currency"``), or ``None``.
+    validator_hook: str | None = None
+    #: ``True`` when ``preprocess``, ``regex`` and ``codes`` are the whole rule.
+    #: When ``False``, a rule restated from them accepts values this one
+    #: rejects: a check digit, a range or a partial code list is missing. A
+    #: spec built by hand rather than from the rules file is ``False``.
+    fully_expressed: bool = False
 
-    @property
-    def codes(self) -> frozenset[str] | None:
-        """The closed code list a value must be on, or ``None``."""
-        return DICTIONARIES.get(self.dictionary) if self.dictionary else None
+    def __post_init__(self) -> None:
+        if self.codes is None and self.dictionary is not None:
+            object.__setattr__(self, "codes", DICTIONARIES.get(self.dictionary))
 
 
 @dataclass(frozen=True)
@@ -749,6 +760,8 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
     )
 
     pii_label_raw = entry.get("pii_label")
+    hook = str(hook_spec) if hook_spec is not None else None
+    dictionary = hook.split(":", 1)[1] if hook is not None and hook.startswith("dict:") else None
     return FingerprintSpec(
         spec_id=spec_id,
         label=str(entry["label"]),
@@ -766,11 +779,10 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         column_evidence=evidence_fn,
         regex=str(regex_str) if regex_str is not None else None,
         preprocess=preprocess,
-        dictionary=(
-            str(hook_spec).split(":", 1)[1]
-            if hook_spec is not None and str(hook_spec).startswith("dict:")
-            else None
-        ),
+        dictionary=dictionary,
+        codes=DICTIONARIES[dictionary] if dictionary is not None else None,
+        validator_hook=hook,
+        fully_expressed=hook is None or dictionary is not None,
     )
 
 

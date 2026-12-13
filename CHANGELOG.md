@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 (2026-12-12)
+
+- `FingerprintSpec.fully_expressed`: `True` when `preprocess`, `regex` and `codes` are
+  the whole rule. Most rules also run a check digit, range or partial check that they
+  do not carry, so a rule restated from its regex alone was looser than the library's,
+  with nothing to say so. `validator_hook` names that check.
+- `codes` is now fixed when the rule is built, so it is always the list the validator
+  checks. It used to read `DICTIONARIES` again on each access and could drift from the
+  validator if that dict was changed.
+- IANA time zones are now a code list (`DICTIONARIES["iana_timezone"]`), so the rule
+  can be restated as one. Same zones, same results.
+
 ## 0.1.1 (2026-12-07)
 
 - A rule now keeps what it was built from: `FingerprintSpec.regex` (Python syntax,
