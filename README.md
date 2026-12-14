@@ -47,7 +47,7 @@ Read the rule behind a match, to restate it elsewhere (a SHACL shape, a database
 from column_fingerprints import spec_by_id
 
 rule = spec_by_id("iso_currency")
-rule.regex        # "^[A-Z]{3}$", Python syntax, applied after rule.preprocess
+rule.regex        # "^[A-Z]{3}$", applied to the whole value after rule.preprocess
 rule.preprocess   # ("trim",)
 "USD" in rule.codes  # True: the closed list a whole value must be on
 ```
@@ -64,6 +64,12 @@ iban = spec_by_id("iban")
 iban.fully_expressed  # False
 iban.validator_hook   # "checksum:iban_mod97"
 ```
+
+Every `regex` means the same in Python and in XPath, the regular-expression syntax of
+SHACL's `sh:pattern`, so it can be copied as it is. It is anchored with `^` and `$`,
+writes digits as `[0-9]` and whitespace as ` \t\n\r`, and has no `(?...)` groups,
+flags or look-arounds. `portable_regex_problem(regex)` checks a pattern of your own
+against the same rules.
 
 ## How it avoids false matches
 
@@ -134,7 +140,9 @@ card, email, SSN, JWT, IP address, phone) are also what `pii_value_kind` reports
 The rules are in `column_fingerprints/fingerprints.yaml`: a regular expression, a
 validator name, header words that count as a hint, and the thresholds. Validators,
 check-digit routines and code lists are in `column_fingerprints/core.py`. A rule that
-names a validator, list or hook that does not exist fails at import, not at match time.
+names a validator, list or hook that does not exist fails at import, not at match time,
+and so does a regex that would mean something different in XPath; a check a portable
+regex cannot express (such as a look-ahead) belongs in a validator.
 Add a test for the values it must match and for the look-alikes it must not.
 
 ## Development

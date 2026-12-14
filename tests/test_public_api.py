@@ -8,6 +8,7 @@ import re
 import pytest
 
 import column_fingerprints as cf
+from column_fingerprints import core
 
 JWT = (
     "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
@@ -73,7 +74,7 @@ def test_a_match_summary_repeats_no_value() -> None:
 def test_a_rule_keeps_its_regex_and_preprocessing() -> None:
     spec = cf.spec_by_id("iban")
     assert spec is not None
-    assert spec.regex == r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$"
+    assert spec.regex == r"^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$"
     assert spec.preprocess == ("trim", "uppercase", "strip_spaces_hyphens")
     assert spec.dictionary is None
     assert spec.codes is None
@@ -180,3 +181,81 @@ def test_every_match_names_a_rule() -> None:
     spec = cf.spec_by_id(match.spec_id)
     assert spec is not None
     assert spec.label == match.label
+
+
+@pytest.mark.parametrize("spec", cf.UNIVERSAL_SPECS, ids=lambda s: s.spec_id)
+def test_every_regex_means_the_same_in_python_and_xpath(spec: cf.FingerprintSpec) -> None:
+    if spec.regex is not None:
+        assert cf.portable_regex_problem(spec.regex) is None
+
+
+@pytest.mark.parametrize(
+    ("regex", "problem"),
+    [
+        (r"^[0-9]{3}$", None),
+        (r"^(ab|cd)?[+-]\.[0-9]$", None),
+        (r"^\d{3}$", "escape '\\d'"),
+        (r"^[^@\s]+$", "escape '\\s'"),
+        (r"(?i)^abc$", "start with '^'"),
+        (r"^(?:ab)+$", "'(?'"),
+        (r"^(?!000)[0-9]{5}$", "'(?'"),
+        (r"^[a-z-[aeiou]]$", "nested class"),
+        (r"^a++$", "possessive"),
+        (r"^abc", "end with '$'"),
+        (r"^abc\$", "end with '$'"),
+    ],
+)
+def test_portable_regex_problem_names_what_is_python_only(regex: str, problem: str | None) -> None:
+    found = cf.portable_regex_problem(regex)
+    if problem is None:
+        assert found is None
+    else:
+        assert found is not None and problem in found
+
+
+def test_a_registry_regex_with_python_only_syntax_fails_at_load() -> None:
+    entry = {"id": "bad", "label": "Bad", "standard": "x", "tier": "checksum", "regex": r"^\d$"}
+    with pytest.raises(RuntimeError, match="not portable"):
+        core._compile_spec(entry, {})
+
+
+@pytest.mark.parametrize(
+    ("spec_id", "value"),
+    [
+        ("ssn", "123-45-٣6789"),
+        ("ipv4", "10.0.0.٣2"),
+        ("us_zip", "1000٣"),
+        ("npi", "123456789٣"),
+    ],
+)
+def test_a_digit_from_another_script_is_not_a_digit(spec_id: str, value: str) -> None:
+    spec = cf.spec_by_id(spec_id)
+    assert spec is not None
+    assert not spec.validator(value)
+
+
+def test_url_scheme_is_case_insensitive_without_a_flag() -> None:
+    spec = cf.spec_by_id("url")
+    assert spec is not None
+    assert spec.regex is not None and "(?" not in spec.regex
+    assert all(spec.validator(v) for v in ("HTTP://a.com", "hTTpS://a.com/x", "FTP://f"))
+    assert not spec.validator("gopher://a.com")
+
+
+def test_zip_never_starts_with_000_without_a_look_ahead() -> None:
+    spec = cf.spec_by_id("us_zip")
+    assert spec is not None
+    assert spec.fully_expressed
+    assert not spec.validator("00012")
+    assert all(spec.validator(v) for v in ("00123", "02134", "10001", "99999-1234"))
+
+
+def test_a_uei_with_a_nine_digit_run_is_checked_by_its_validator() -> None:
+    spec = cf.spec_by_id("us_sam_uei")
+    assert spec is not None
+    assert spec.validator_hook == "func:sam_uei"
+    assert not spec.fully_expressed
+    assert spec.validator("J7M9HPTGJ1S8")
+    assert not spec.validator("A123456789BC")
+    # The first character is not part of the run the rule looks for.
+    assert spec.validator("112345678ABC")

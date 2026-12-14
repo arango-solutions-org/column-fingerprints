@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 (2026-12-13)
+
+- Every rule's `regex` now means the same in Python and in XPath, the syntax of SHACL's
+  `sh:pattern`, so a caller can copy it as it is. 31 of the 43 regexes changed: `\d`
+  became `[0-9]`, `(?:...)` became `(...)`, `\s` became ` \t\n\r`, the URL scheme is
+  spelled out in both cases instead of using `(?i)`, and the US ZIP rule no longer
+  uses a look-ahead. The UEI rule's "no nine-digit run" check moved from a look-ahead
+  into a validator (`func:sam_uei`), so that rule now reports `fully_expressed=False`.
+  Patterns are matched against the whole value.
+- `portable_regex_problem(regex)` says why a pattern would read differently in XPath.
+  A rule whose regex fails it now fails at import.
+- Results: a digit from another script (such as Arabic-Indic) is no longer accepted
+  as a digit; before, an SSN, IPv4 address, NPI or ZIP code containing one could match.
+  An email or URL containing a vertical tab, a form feed or a Unicode space now passes
+  the regex, since XPath's `\s` does not cover those. Compared on about 110,000 values,
+  those were the only differences.
+
 ## 0.2.0 (2026-12-12)
 
 - `FingerprintSpec.fully_expressed`: `True` when `preprocess`, `regex` and `codes` are

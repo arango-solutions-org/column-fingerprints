@@ -513,6 +513,14 @@ def is_sha256(v: str) -> bool:
     return bool(_SHA256_RE.match(v)) and any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
 
 
+_NINE_DIGIT_RUN_RE = re.compile(r"[0-9]{9}")
+
+
+def is_sam_uei(v: str) -> bool:
+    """No run of nine digits after the first character, so a DUNS number is never a UEI."""
+    return _NINE_DIGIT_RUN_RE.search(v[1:]) is None
+
+
 def is_bcp47_locale(v: str) -> bool:
     m = _BCP47_RE.match(v)
     return bool(m and m.group(1) in ISO_639_1_LANG and m.group(2) in ISO_3166_ALPHA2)
@@ -574,6 +582,7 @@ CUSTOM_VALIDATORS: dict[str, Callable[[str], bool]] = {
     "bcp47_locale": is_bcp47_locale,
     "sha256": is_sha256,
     "unix_epoch": is_unix_epoch,
+    "sam_uei": is_sam_uei,
 }
 
 COLUMN_EVIDENCE_HOOKS: dict[str, Callable[[list[str]], bool]] = {
@@ -607,8 +616,10 @@ class FingerprintSpec:
     match_threshold: float = 0.95
     column_evidence: Callable[[list[str]], bool] | None = None
     #: The rule as written, for callers that restate it elsewhere (a SHACL
-    #: shape, a database CHECK). ``regex`` is Python syntax and applies to a
-    #: value after ``preprocess``; ``dictionary`` names the closed code list a
+    #: shape, a database CHECK). ``regex`` applies to a whole value after
+    #: ``preprocess`` and means the same in Python and in XPath, the syntax of
+    #: SHACL's ``sh:pattern`` (:func:`portable_regex_problem`); ``dictionary``
+    #: names the closed code list a
     #: ``dict:`` validator checks the whole value against (``None`` for any
     #: other validator, including ``slice_dict:``, which checks only a part),
     #: and ``codes`` is that list, the same set the validator checks.
@@ -707,6 +718,51 @@ def _resolve_hook(hook_spec: str | None, spec_id: str) -> Callable[[str], bool] 
     raise RuntimeError(f"Fingerprint '{spec_id}' has unknown validator kind '{kind}'")
 
 
+#: Escapes that mean the same single character in Python and in XPath
+#: regular expressions (XPath's SingleCharEsc). Class escapes such as ``\d``
+#: and ``\s`` are left out: Python's match more characters than XPath's.
+_PORTABLE_ESCAPES = frozenset("nrt\\|.?*+(){}-[]^$")
+
+
+def portable_regex_problem(regex: str) -> str | None:
+    """Why ``regex`` would not mean the same in Python and XPath, or ``None``.
+
+    A registry regex must read the same as a Python ``re`` pattern (applied
+    with ``fullmatch``) and as an XPath regular expression, the syntax SHACL's
+    ``sh:pattern`` uses, so a caller can restate it verbatim. That rules out
+    ``(?...)`` groups, flags and look-arounds, escapes other than single
+    characters, possessive quantifiers and nested classes, and requires the
+    pattern to be anchored with ``^`` and ``$``.
+    """
+    if not (regex.startswith("^") and regex.endswith("$") and not regex.endswith("\\$")):
+        return "it must start with '^' and end with '$'"
+    in_class = False
+    i = 0
+    while i < len(regex):
+        c = regex[i]
+        if c == "\\":
+            nxt = regex[i + 1 : i + 2]
+            if nxt not in _PORTABLE_ESCAPES:
+                return f"escape '\\{nxt}' differs between Python and XPath"
+            i += 2
+            continue
+        if in_class:
+            if c == "[":
+                return "a '[' inside a character class reads as a nested class or subtraction"
+            if c == "]":
+                in_class = False
+        elif c == "[":
+            in_class = True
+            if regex[i + 1 : i + 2] == "]":
+                return "a class may not start with ']'"
+        elif c == "(" and regex[i + 1 : i + 2] == "?":
+            return "'(?' groups, flags and look-arounds are Python only"
+        elif c in "*+?}" and regex[i + 1 : i + 2] == "+":
+            return "possessive quantifiers are Python only"
+        i += 1
+    return None
+
+
 def _compile_validator(
     spec_id: str,
     preprocess: tuple[str, ...],
@@ -716,6 +772,10 @@ def _compile_validator(
     for op in preprocess:
         if op not in _VALID_PREPROCESS_OPS:
             raise RuntimeError(f"Fingerprint '{spec_id}' has unknown preprocess op '{op}'")
+    if regex_str is not None:
+        problem = portable_regex_problem(regex_str)
+        if problem is not None:
+            raise RuntimeError(f"Fingerprint '{spec_id}' regex is not portable: {problem}")
     pattern = re.compile(regex_str) if regex_str is not None else None
     hook = _resolve_hook(hook_spec, spec_id)
     if pattern is None and hook is None:
@@ -723,7 +783,7 @@ def _compile_validator(
 
     def _validate(raw: str) -> bool:
         val = _preprocess_value(raw, preprocess) if preprocess else raw
-        if pattern is not None and not pattern.match(val):
+        if pattern is not None and not pattern.fullmatch(val):
             return False
         return hook is None or hook(val)
 
