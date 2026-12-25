@@ -20,8 +20,10 @@ from __future__ import annotations
 from column_fingerprints.core import (
     CHECKSUM_VALIDATORS,
     COLUMN_EVIDENCE_HOOKS,
+    COLUMN_REPAIR_HOOKS,
     CUSTOM_VALIDATORS,
     DICTIONARIES,
+    PLACEHOLDERS,
     UNIVERSAL_SPECS,
     FingerprintMatch,
     FingerprintSpec,
@@ -37,13 +39,15 @@ from column_fingerprints.core import (
     spec_by_id,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "CHECKSUM_VALIDATORS",
     "COLUMN_EVIDENCE_HOOKS",
+    "COLUMN_REPAIR_HOOKS",
     "CUSTOM_VALIDATORS",
     "DICTIONARIES",
+    "PLACEHOLDERS",
     "UNIVERSAL_SPECS",
     "FingerprintMatch",
     "FingerprintSpec",

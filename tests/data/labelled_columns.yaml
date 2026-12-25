@@ -1,0 +1,82 @@
+# Columns with the type they should get, or null for none. Every value is invented;
+# many are shaped like a column of the BIRD benchmark (named in `like`) or like a
+# look-alike that an earlier version got wrong. `repeat` repeats the whole list.
+
+# --- Look-alikes: no type ----------------------------------------------------
+- {column: Academic Year, table: frpm, like: california_schools, expect: null,
+   values: ["2014-2015", "2015-2016"], repeat: 20}
+- {column: fiscal_year, expect: null, values: ["2019-2020", "2020-2021", "2021-2022"]}
+- {column: NCESSchool, table: schools, like: california_schools, expect: null,
+   values: ["10546", "00947", "12283", "02844", "11717", "13244"]}
+- {column: employee_id, expect: null, values: ["00012", "00145", "01002", "02001", "10300"]}
+- {column: part_no, expect: null, values: ["123-4567", "123-4568", "987-6543"]}
+- {column: sku, expect: null, values: ["1234-5678", "2234-5678", "3234-5678"]}
+- {column: range, expect: null, values: ["1000-2000", "2000-3000", "3000-4000"]}
+- {column: amount, expect: null, values: ["1 234 567", "2 345 678", "12 345 678"]}
+- {column: balance, expect: null, values: ["(1 234 567)", "(2 345 678)", "(9 345 678)"]}
+- {column: app_version, expect: null, values: ["1.2.3.4", "1.2.3.5", "2.0.0.1"]}
+- {column: host_version, expect: null, values: ["1.2.3.4", "1.2.3.5", "2.0.0.1"]}
+- {column: word, expect: null, values: ["is", "to", "no", "it", "so"]}
+- {column: word, expect: null, values: ["ALL", "TOP", "TRY", "CUP"]}
+- {column: word, expect: null, values: ["CAN", "PER", "TON", "AND", "FIN"]}
+- {column: ref, expect: null, values: ["7732-18-5"], repeat: 50}
+- {column: ref, expect: null, values: ["CSQU3054383"], repeat: 50}
+- {column: state, expect: null, values: ["OK"], repeat: 50}
+- {column: statement_type, expect: null, values: ["CO"], repeat: 50}
+- {column: region, expect: null, values: ["NE"], repeat: 50}
+- {column: currency, expect: null, values: ["ALL"], repeat: 50}
+- {column: country, expect: null, values: ["NA"], repeat: 50}
+- {column: email, expect: null, values: ["N/A", "-", "unknown"], repeat: 20}
+- {column: answer, expect: null, values: ["NO", "YES"], repeat: 20}
+- {column: item_id, expect: null, values: ["10001.0", "10002.0", "10003.0"]}
+- {column: State, table: Customer, like: Chinook, expect: null,
+   values: ["CA", "NY", "SP", "Dublin", "RM", "VV", "NSW"]}
+- {column: PostalCode, table: Customer, like: Chinook, expect: null,
+   values: ["94040", "10012", "1010", "H2G 1A7", "01007-010", "0171", "70174"]}
+- {column: postcode, expect: null, values: ["10115", "20095", "80331", "50667", "1010", "8001"]}
+
+# --- Real types --------------------------------------------------------------
+- {column: State, table: schools, like: california_schools, expect: us_state_code,
+   values: ["CA"], repeat: 50}
+- {column: Country, table: gasstations, like: debit_card_specializing, expect: iso_country_alpha3,
+   values: ["CZE"], repeat: 50}
+- {column: country, expect: iso_country_alpha2, values: ["US"], repeat: 50}
+- {column: province, expect: ca_province_code, values: ["ON"], repeat: 50}
+- {column: Currency, table: customers, like: debit_card_specializing, expect: iso_currency,
+   values: ["EUR", "CZK"], repeat: 20}
+- {column: currency, expect: iso_currency, values: ["USD"], repeat: 50}
+- {column: short_state, table: zip_code, like: student_club, expect: us_state_code,
+   values: ["MA", "ME", "NH", "NY", "PR", "RI", "VT"]}
+- {column: zip, table: member, like: student_club, expect: us_zip,
+   values: [55108, 29440, 1020, 23192, 7002, 64063, 21921, 77447]}
+- {column: zip, expect: us_zip, values: ["10001.0", "94105.0", "60601.0", "2139.0"]}
+- {column: Zip, table: schools, like: california_schools, expect: us_zip,
+   values: ["94501-1234", "95361", "94546-2222", "94577"]}
+- {column: loc, expect: us_zip, values: ["78701-1234", "10001", "94107-2222", "60601"]}
+- {column: Phone, table: schools, like: california_schools, expect: phone,
+   values: ["(510) 555-0100", "(510) 555-0101", "(209) 555-0102"]}
+- {column: phone, table: member, like: student_club, expect: phone,
+   values: ["809-555-3360", "856-555-5195", "(254) 555-8900"]}
+- {column: phone, expect: phone, values: ["555-0100", "555-0101", "555-0102"]}
+- {column: contact_info, expect: phone, values: ["512-555-0100", "1-212-555-0199", "+44 20 7946 0958"]}
+- {column: AdmEmail1, table: schools, like: california_schools, expect: email,
+   values: ["a.one@example.org", "b.two@example.org"]}
+- {column: email, expect: email,
+   values: ["a@example.org", "b@example.org", "c@example.org", "N/A", "-", null]}
+- {column: provider_npi, expect: npi, values: [1234567893.0, 1003000126.0]}
+- {column: ip_address, expect: ipv4, values: ["192.0.2.1", "198.51.100.7"]}
+- {column: release_host, expect: ipv4, values: ["192.0.2.1", "198.51.100.7"]}
+- {column: version, expect: semver, values: ["1.0.0", "2.3.4", "0.16.1"]}
+- {column: container_no, expect: bic_container, values: ["CSQU3054383"], repeat: 5}
+- {column: uuid, table: cards, like: card_games, expect: uuid,
+   values: ["550e8400-e29b-41d4-a716-446655440000", "6ba7b810-9dad-11d1-80b4-00c04fd430c8"]}
+- {column: releaseDate, table: sets, like: card_games, expect: iso_date,
+   values: ["2007-07-13", "1995-04-01"]}
+- {column: CreationDate, table: comments, like: codebase_community, expect: iso_timestamp,
+   values: ["2010-07-19 19:15:52.0", "2010-07-19 19:16:14.0"]}
+- {column: Description, table: Patient, like: thrombosis_prediction, expect: iso_date,
+   values: ["1994-02-14", "1996-12-01"]}
+- {column: url, table: circuits, like: formula_1, expect: url,
+   values: ["http://example.org/wiki/A", "http://example.org/wiki/B"]}
+- {column: PostalCode, table: Employee, like: Chinook, expect: ca_postal,
+   values: ["T5K 2N1", "T2P 2T3", "T3B 1Y7"]}

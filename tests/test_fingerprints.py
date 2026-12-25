@@ -236,9 +236,9 @@ class TestTierCCollisionResistance:
 
     def test_zip_detected_by_header_or_format_evidence(self):
         assert cf.fingerprint_column("zip_code", ["78701", "10001", "94107"]).spec_id == "us_zip"
-        assert (
-            cf.fingerprint_column("loc", ["02138", "10001", "78701"]).spec_id == "us_zip"
-        )  # leading zero
+        # A leading zero is not evidence: zero-padded five-digit ids have one too.
+        assert cf.fingerprint_column("loc", ["02138", "10001", "78701"]) is None
+        assert cf.fingerprint_column("zip", ["02138", "10001", "78701"]).spec_id == "us_zip"
         assert (
             cf.fingerprint_column("loc", ["78701-1234", "10001-0001", "94107-2222"]).spec_id
             == "us_zip"
@@ -347,6 +347,95 @@ class TestDomainPackFingerprints:
         bare = ["123456789", "234567890", "345678901"]
         assert cf.fingerprint_column("ssn", bare) is None
 
+    def test_one_stray_zip4_does_not_make_an_unnamed_column_zip_codes(self):
+        ids = [str(n) for n in range(10001, 10040)]
+        assert cf.fingerprint_column("item_id", [*ids, "10001-0001"]) is None
+        assert cf.fingerprint_column("item_id", [*ids, *["10001-0001"] * 10]) is None
+
+
+class TestPhoneWithoutAHeader:
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "+15125550100",
+            "+44 20 7946 0958",
+            "(512) 555-0100",
+            "(020) 7946 0958",
+            "512-555-0100",
+            "1-512-555-0100",
+        ],
+    )
+    def test_a_full_number_is_recognisable_on_its_own(self, value):
+        assert cf.is_full_phone(value)
+        assert cf.pii_value_kind(value) == "phone number"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "2014-2015",
+            "123-4567",
+            "1 234 567",
+            "(1 234 567)",
+            "555-0100",
+            "123-456-7890",
+            "+1 234 567",
+        ],
+    )
+    def test_a_loose_number_needs_a_phone_column(self, value):
+        assert cf.is_phone(value)
+        assert not cf.is_full_phone(value)
+        assert cf.pii_value_kind(value) is None
+        assert cf.pii_value_kind(value, column_name="work_phone") == "phone number"
+
+    def test_a_version_column_holds_no_ip_addresses(self):
+        assert cf.pii_value_kind("1.2.3.4") == "IP address"
+        assert cf.pii_value_kind("1.2.3.4", column_name="client_ip") == "IP address"
+        assert cf.pii_value_kind("1.2.3.4", column_name="app_version") is None
+
+
+class TestPlaceholders:
+    def test_null_markers_are_counted_apart_from_the_match_rate(self):
+        values = ["a@example.org", "b@example.org"] * 9 + ["N/A", "-"]
+        match = cf.fingerprint_column("email", values)
+        assert (match.spec_id, match.match_rate) == ("email", 1.0)
+        assert (match.sample_count, match.matched_count, match.placeholder_count) == (18, 18, 2)
+        assert match.summary().endswith("100% of 18 values, 2 null markers ignored)")
+
+    def test_na_is_namibia_in_a_country_column_and_missing_in_a_currency_column(self):
+        country = cf.fingerprint_column("country", ["NA", "ZA", "BW", "NA"])
+        assert (country.matched_count, country.placeholder_count) == (4, 0)
+        currency = cf.fingerprint_column("currency", ["NA", "ZAR", "BWP", "NAD"])
+        assert (currency.matched_count, currency.placeholder_count) == (3, 1)
+
+    def test_other_text_still_lowers_the_match_rate(self):
+        values = ["a@example.org", "b@example.org"] * 9 + ["call me", "see notes"]
+        assert cf.fingerprint_column("email", values) is None
+
+    def test_null_markers_do_not_count_towards_the_minimum_sample(self):
+        assert cf.fingerprint_column("phone", ["512-555-0100", "N/A", "N/A", "N/A"]) is None
+
+
+class TestCodesStoredAsNumbers:
+    def test_zip_codes_that_lost_a_leading_zero_are_matched_and_counted(self):
+        match = cf.fingerprint_column("zip", [55108, 29440, 1020, 23192, 7002, 501])
+        assert match is None  # half have lost one: not most of the column
+        match = cf.fingerprint_column("zip", [55108, 29440, 1020, 23192, 7002])
+        assert (match.spec_id, match.match_rate, match.repaired_count) == ("us_zip", 1.0, 2)
+        assert "2 damaged by storage as numbers" in match.summary()
+
+    def test_a_column_that_kept_its_zeros_has_not_lost_any(self):
+        values = ["02138", "10001", "78701", "94107", "1020"]
+        assert cf.fingerprint_column("zip", values) is None
+
+    def test_whole_number_floats_need_the_header(self):
+        npis = [1234567893.0, 1003000126.0]
+        assert cf.fingerprint_column("provider_npi", npis).repaired_count == 2
+        assert cf.fingerprint_column("x", npis) is None
+
+    def test_undamaged_columns_report_no_repair(self):
+        match = cf.fingerprint_column("zip", ["78701", "10001", "94107"])
+        assert (match.repaired_count, match.placeholder_count) == (0, 0)
+
 
 class TestYamlRegistryLoader:
     def test_registry_loads_and_has_unique_ids(self):
@@ -405,6 +494,22 @@ class TestYamlRegistryLoader:
                 "tier": "prior_required",
                 "regex": "^a$",
                 "column_evidence": "nonexistent_evidence",
+            },
+            {
+                "id": "bad_repair",
+                "label": "X",
+                "standard": "S",
+                "tier": "prior_required",
+                "regex": "^a$",
+                "column_repair": "nonexistent_repair",
+            },
+            {
+                "id": "bad_strict_validator",
+                "label": "X",
+                "standard": "S",
+                "tier": "checksum",
+                "regex": "^a$",
+                "validator_without_header": "func:does_not_exist",
             },
             {
                 "id": "bad_preprocess",

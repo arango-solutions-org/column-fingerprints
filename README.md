@@ -39,6 +39,18 @@ pii_value_kind("123-45-6789")   # "social-security number"
 pii_value_kind("000-45-6789")   # None: area 000 is never issued
 ```
 
+Pass the column's name if you have it, because some values are only clear with one:
+
+```python
+pii_value_kind("555-0100")                              # None: could be a part number
+pii_value_kind("555-0100", column_name="work_phone")    # "phone number"
+pii_value_kind("1.2.3.4")                               # "IP address"
+pii_value_kind("1.2.3.4", column_name="app_version")    # None
+```
+
+Without a name, a phone number needs a leading `+`, an area code in parentheses, or a
+full North American 3-3-4 number. Other national formats (`020 7946 0958`) are missed.
+
 How many such values make a column sensitive is the caller's decision.
 
 Read the rule behind a match, to restate it elsewhere (a SHACL shape, a database CHECK):
@@ -71,6 +83,20 @@ writes digits as `[0-9]` and whitespace as ` \t\n\r`, and has no `(?...)` groups
 flags or look-arounds. `portable_regex_problem(regex)` checks a pattern of your own
 against the same rules.
 
+## Nulls and damaged codes
+
+Text that stands for a missing value (`N/A`, `-`, `null`, `unknown` and others, listed in
+`PLACEHOLDERS`) is left out of the match rate and counted in `match.placeholder_count`.
+`NA` still counts as Namibia in a country column.
+
+When the column name says what the codes are, codes damaged by being stored as numbers
+are recognised too: `10001.0`, or a ZIP code whose leading zero is gone (`2138`, in a
+column named `zip` where most values still have five digits). `match.repaired_count` says
+how many.
+
+Both counts matter if you restate the rule as a constraint. When either is above zero,
+some stored values do not fit the rule's `regex`.
+
 ## How it avoids false matches
 
 Each type sits in one of three tiers:
@@ -78,8 +104,8 @@ Each type sits in one of three tiers:
 | Tier | What it takes to match |
 | --- | --- |
 | `checksum` | A check digit or a strict syntax (RFC, ISO). At least 95% of the values must pass. |
-| `dictionary` | A small closed list, such as ISO 4217 currencies. At least 95% must be on the list and enough distinct values must appear. When two lists fit equally (`CA`, `DE`, `IN` are both US states and countries) and the column name does not settle it, no type is returned. |
-| `prior_required` | A fixed-length code that ordinary numbers also fit, such as a 9-digit routing number or a 5-digit ZIP code. The column name must say so (`routing`, `zip`), or the values must carry the format's own mark (ZIP+4, a leading zero, a hyphenated EIN). |
+| `dictionary` | A small closed list, such as ISO 4217 currencies. At least 95% must be on the list and enough distinct codes must appear, not counting codes that are also everyday words (`IS`, `TO`, `ALL`). A column that holds one code throughout matches only if its name says what it is (`state`, `country`). When two lists fit equally (`CA`, `DE`, `IN` are both US states and countries) and the column name does not settle it, no type is returned. |
+| `prior_required` | A fixed-length code that ordinary numbers also fit, such as a 9-digit routing number or a 5-digit ZIP code. The column name must say so (`routing`, `zip`), or the values must carry the format's own mark (ZIP+4, a hyphenated EIN). |
 
 ## Types
 
@@ -143,13 +169,22 @@ check-digit routines and code lists are in `column_fingerprints/core.py`. A rule
 names a validator, list or hook that does not exist fails at import, not at match time,
 and so does a regex that would mean something different in XPath; a check a portable
 regex cannot express (such as a look-ahead) belongs in a validator.
-Add a test for the values it must match and for the look-alikes it must not.
+Add its columns to `tests/data/labelled_columns.yaml`: values it must match, and
+look-alikes it must not.
 
 ## Development
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check . && .venv/bin/mypy && .venv/bin/pytest -q
+```
+
+The labels in `tests/data/bird_labels.yaml` are checked against the
+[BIRD](https://bird-bench.github.io/) databases if you have them. This takes a few
+seconds and is skipped otherwise, so it does not run in CI:
+
+```bash
+COLUMN_FINGERPRINTS_BIRD_DIR=/path/to/bird/databases .venv/bin/pytest -q
 ```
 
 Releases: see [docs/RELEASING.md](docs/RELEASING.md).

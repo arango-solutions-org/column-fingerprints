@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.4.0 (2026-12-25)
+
+Fewer wrong matches and fewer missed columns. No type was added, removed or renamed, but
+results change, so check any column you rely on.
+
+No longer matched:
+
+- Phone: without a phone-like column name, a value needs a leading `+`, an area code in
+  parentheses, or a full 3-3-4 number. Year ranges (`2014-2015`), part numbers
+  (`123-4567`) and grouped amounts (`1 234 567`) were called phone numbers, which is
+  high-level personal data. `pii_value_kind` follows the same rule, so it no longer
+  labels a local number (`555-0100`) unless you pass the column name.
+- US ZIP: a leading zero no longer counts as evidence, since zero-padded ids have one.
+  Without a ZIP-like column name, at least a tenth of the values, and two different ones,
+  must be ZIP+4.
+- IPv4: not in a column named as a version, release or build.
+- Code lists: without a column name to go by, codes that are also everyday words (`IS`,
+  `TO`, `ALL`) do not count towards the distinct codes needed.
+- One value repeated is no longer enough for a payment card, ISIN, ORCID, VIN, container
+  or CAS number, unless the column name says so. Their check digit passes about one
+  random number in ten.
+
+Newly matched:
+
+- Null markers (`N/A`, `-`, `null`, `unknown`, ...) are left out of the match rate, and
+  counted in `FingerprintMatch.placeholder_count`.
+- With a column name that says what they are, codes read as decimals (`10001.0`) and ZIP
+  codes that lost a leading zero, counted in `FingerprintMatch.repaired_count`. Those
+  stored values do not fit the rule's `regex`.
+- A code list column that holds one code throughout, such as a `State` that is always
+  `CA`, if its name says what it is.
+
+Added:
+
+- `pii_value_kind(value, column_name=...)`.
+- `PLACEHOLDERS`, `COLUMN_REPAIR_HOOKS`, and rule settings `validator_without_header`,
+  `header_conflicts`, `constant_priors` and `column_repair`.
+- A labelled set of columns that runs with the tests, and labels for the 11 BIRD
+  databases. On those (798 columns), 0.3.0 gave 2 wrong types and missed 4; this version
+  matches every label. The rules were adjusted with these columns in view, so expect a
+  lower score on data they have not seen.
+
 ## 0.3.0 (2026-12-13)
 
 - Every rule's `regex` now means the same in Python and in XPath, the syntax of SHACL's

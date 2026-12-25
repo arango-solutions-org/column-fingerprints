@@ -10,6 +10,7 @@ Two entry points:
 
 * :func:`pii_value_kind` labels one raw value as personal data (email, SSN,
   Luhn payment card, IBAN, IP address, phone, JWT, ...) or returns ``None``.
+  Give it the column's name if there is one: some values are read by it.
   A caller's personal-data screen decides how many such values make a column
   sensitive.
 * :func:`fingerprint_column` classifies a whole column at high precision
@@ -26,16 +27,21 @@ short code lists:
   ISO 8601, IANA TZ, SemVer, Hex color, BCP 47, CA/UK postal).
 * ``dictionary`` (Tier B): small closed standards (ISO 3166-1 alpha-2/alpha-3,
   ISO 4217 currency, USPS states, Canadian provinces, ISO 639-1 language).
-  Requires >=95% match *and* at least ``min_distinct`` distinct values (lowered
-  when a header-name prior matches), plus ambiguity suppression when two
-  dictionaries tie (for example ``CA``/``DE``/``IN``/``PA`` without a header
-  prior).
+  Requires >=95% match *and* at least ``min_distinct`` distinct codes that are
+  not also everyday words (``IS``, ``TO``, ``ALL``), plus ambiguity suppression
+  when two dictionaries tie (for example ``CA``/``DE``/``IN``/``PA`` without a
+  header prior). Two distinct codes are enough when a header-name prior matches,
+  and one when the header names the type outright (``constant_priors``).
 * ``prior_required`` (Tier C): fixed-length codes that collide with ordinary
   IDs or short alphanumeric SKUs (ABA routing, CUSIP, NPI, ICD-10-CM, SWIFT/BIC,
   GS1 GTIN, 5-digit US ZIP, EIN, SAM.gov UEI, DUNS, H3, IMEI, Unix epoch).
   Requires a matching header-name token or unambiguous format evidence (such as
-  ZIP+4 ``78701-1234``, leading-zero ZIP ``02138``, hyphenated EIN, or trailing
-  H3 resolution padding).
+  ZIP+4 ``78701-1234``, hyphenated EIN, or trailing H3 resolution padding).
+
+Null markers such as ``N/A`` are left out of the match rate and counted on the
+match. When the header names the type, a code damaged by being stored as a
+number (``10001.0``, or a ZIP that lost its leading zero) is recognised too, and
+counted, because the stored value does not fit the rule's own ``regex``.
 """
 
 from __future__ import annotations
@@ -43,8 +49,9 @@ from __future__ import annotations
 import importlib.resources as _resources
 import ipaddress
 import re
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import lru_cache
 from typing import Any, Literal
@@ -246,6 +253,10 @@ _LEI_RE = re.compile(r"^[A-Z0-9]{18}\d{2}$")
 _SSN_RE = re.compile(r"^(\d{3})-(\d{2})-(\d{4})$")
 _IPV4_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 _PHONE_RE = re.compile(r"^\+?[\d\s().-]{7,20}$")
+# What makes a phone number recognisable with no column name to go by: a country
+# code, an area code in parentheses, or a full North American 3-3-4 number.
+_PHONE_AREA_CODE_RE = re.compile(r"\([0-9]{1,5}\)")
+_PHONE_NANP_RE = re.compile(r"^(?:1[ -])?[2-9][0-9]{2}[ .-][2-9][0-9]{2}[ .-][0-9]{4}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ISO_TS_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$"
@@ -469,6 +480,11 @@ def is_ipv6(v: str) -> bool:
 
 
 def is_phone(v: str) -> bool:
+    """Digits punctuated like a phone number, in a column known to hold them.
+
+    Loose on purpose: ``555-0100`` passes, and so does the year range
+    ``2014-2015``. Use :func:`is_full_phone` when nothing says it is a phone.
+    """
     if _DATE_OR_TIME_RE.match(v) or _PLAIN_NUMBER_RE.match(v):
         return False
     # Exclude structured hyphenated codes that otherwise look like 7-9 digit phones:
@@ -483,6 +499,20 @@ def is_phone(v: str) -> bool:
         return False
     digits = sum(ch.isdigit() for ch in v)
     return bool(_PHONE_RE.match(v) and 7 <= digits <= 15 and any(ch in v for ch in " +()-"))
+
+
+def is_full_phone(v: str) -> bool:
+    """A phone number recognisable on its own, without a column name.
+
+    Needs a leading ``+`` and at least 8 digits, an area code in parentheses, or
+    a full 3-3-4 number. Part numbers (``123-4567``), ranges (``2014-2015``) and
+    grouped amounts (``1 234 567``) have none of these.
+    """
+    if not is_phone(v):
+        return False
+    if v.startswith("+"):
+        return sum(ch.isdigit() for ch in v) >= 8
+    return bool(_PHONE_AREA_CODE_RE.search(v) or _PHONE_NANP_RE.match(v))
 
 
 def is_iana_timezone(v: str) -> bool:
@@ -541,8 +571,12 @@ def is_unix_epoch(v: str) -> bool:
 
 
 def _has_zip_format_evidence(values: list[str]) -> bool:
-    """ZIP+4 hyphens or leading-zero 5-digit ZIP codes (e.g. New England / NJ)."""
-    return any(_US_ZIP_PLUS4_RE.match(v) or (len(v) == 5 and v.startswith("0")) for v in values)
+    """ZIP+4 in at least a tenth of the values, and in two different ones.
+
+    A leading zero is no evidence: zero-padded five-digit ids are common.
+    """
+    plus4 = [v for v in values if _US_ZIP_PLUS4_RE.match(v)]
+    return len(plus4) * 10 >= len(values) and len(set(plus4)) >= 2
 
 
 def _has_ein_hyphen_evidence(values: list[str]) -> bool:
@@ -576,6 +610,7 @@ CUSTOM_VALIDATORS: dict[str, Callable[[str], bool]] = {
     "ipv4": is_ipv4,
     "ipv6": is_ipv6,
     "phone": is_phone,
+    "full_phone": is_full_phone,
     "iso_date": is_iso_date,
     "iso_timestamp": is_iso_timestamp,
     "iana_timezone": is_iana_timezone,
@@ -589,6 +624,60 @@ COLUMN_EVIDENCE_HOOKS: dict[str, Callable[[list[str]], bool]] = {
     "us_zip_format": _has_zip_format_evidence,
     "us_ein_hyphen": _has_ein_hyphen_evidence,
     "h3_trailing_f": _has_h3_trailing_f_evidence,
+}
+
+
+# ---------------------------------------------------------------------------
+# Null markers, everyday words, and codes damaged by being stored as numbers
+# ---------------------------------------------------------------------------
+
+#: Text that stands for a missing value, in lower case. A value is only treated
+#: as missing by a rule that rejects it, so ``NA`` still counts as Namibia in a
+#: country column.
+PLACEHOLDERS: frozenset[str] = frozenset(
+    {
+        *("-", "--", "---", "\u2013", "\u2014", "?", "??", "."),
+        *("n/a", "#n/a", "n.a.", "na", "<na>"),
+        *("null", "(null)", "<null>", "\\n", "none", "nil", "nan", "nat", "undefined"),
+        *("unknown", "unk", "missing", "not available", "not applicable", "not provided", "tbd"),
+    }
+)
+
+# Codes that are also everyday words, in lower case. On their own they are no
+# sign of a code list: IS, TO, NO and IT are language codes and also just words.
+_EVERYDAY_WORDS: frozenset[str] = _code_set(
+    "am an as at be by do he hi id in is it me my no oh ok on or so to us "
+    "all and are can cop cup dom fin gel gum guy jam mac mad mop pan pen per rub ton top try vat"
+)
+# Codes that mean something else even under a clear header, when they are the only
+# value: a *state* that is always OK is a status, a *currency* of ALL is every one.
+_NOT_A_CONSTANT_CODE: frozenset[str] = frozenset({"ok", "all"})
+
+_INTEGRAL_FLOAT_RE = re.compile(r"^([0-9]+)\.0$")
+_SHORT_ZIP_RE = re.compile(r"^[1-9][0-9]{2,3}$")
+_FIVE_DIGITS_RE = re.compile(r"^[0-9]{5}$")
+
+
+def _zip_lost_zeros(tokens: Sequence[str], counts: Mapping[str, int]) -> dict[str, str]:
+    """ZIP codes stored as numbers, so ``02138`` became ``2138``, and what they were.
+
+    Only for a column named *zip*, since four digits are a whole postcode in
+    several countries. Most values must still have five digits, and none may start
+    with zero: a column that has kept some leading zeros has not lost any.
+    """
+    if not any("zip" in t for t in tokens):
+        return {}
+    five = {v: n for v, n in counts.items() if _FIVE_DIGITS_RE.match(v)}
+    if any(v.startswith("0") for v in five) or 2 * sum(five.values()) <= sum(counts.values()):
+        return {}
+    return {v: v.zfill(5) for v in counts if _SHORT_ZIP_RE.match(v)}
+
+
+#: Hooks that undo number damage in a column whose header names the type. Given
+#: the header's words and each distinct value's count, they map a damaged value
+#: to what it was.
+COLUMN_REPAIR_HOOKS: dict[str, Callable[[Sequence[str], Mapping[str, int]], dict[str, str]]] = {
+    "us_zip_lost_zeros": _zip_lost_zeros,
 }
 
 
@@ -635,6 +724,14 @@ class FingerprintSpec:
     #: rejects: a check digit, a range or a partial code list is missing. A
     #: spec built by hand rather than from the rules file is ``False``.
     fully_expressed: bool = False
+    #: Stricter check used when the header does not name the type (``None``: the
+    #: same ``validator`` either way).
+    validator_without_header: Callable[[str], bool] | None = None
+    #: Header words that say the column is something else (``version`` for IPv4).
+    header_conflicts: frozenset[str] = frozenset()
+    #: Header words clear enough for a code-list column with one distinct value.
+    constant_priors: frozenset[str] = frozenset()
+    column_repair: Callable[[Sequence[str], Mapping[str, int]], dict[str, str]] | None = None
 
     def __post_init__(self) -> None:
         if self.codes is None and self.dictionary is not None:
@@ -643,7 +740,14 @@ class FingerprintSpec:
 
 @dataclass(frozen=True)
 class FingerprintMatch:
-    """Result of matching a column's sampled values against the registry."""
+    """Result of matching a column's sampled values against the registry.
+
+    ``sample_count`` is the values judged: null markers such as ``N/A`` are left
+    out and counted in ``placeholder_count``. ``repaired_count`` is how many of
+    ``matched_count`` fit only after undoing number damage (``10001.0``, or a ZIP
+    code without its leading zero). When it is not zero, stored values do not all
+    fit the rule's ``regex``.
+    """
 
     spec_id: str
     label: str
@@ -656,11 +760,18 @@ class FingerprintMatch:
     header_matched: bool
     domain: str = "general"
     pii_level: PiiLevel = "none"
+    placeholder_count: int = 0
+    repaired_count: int = 0
 
     def summary(self) -> str:
         """Compact, PII-free description suitable for an LLM naming payload."""
         pct = round(self.match_rate * 100)
-        return f"{self.label} ({self.standard}; {pct}% of {self.sample_count} values)"
+        text = f"{self.label} ({self.standard}; {pct}% of {self.sample_count} values"
+        if self.repaired_count:
+            text += f", {self.repaired_count} damaged by storage as numbers"
+        if self.placeholder_count:
+            text += f", {self.placeholder_count} null markers ignored"
+        return text + ")"
 
 
 def _preprocess_value(value: str, ops: tuple[str, ...]) -> str:
@@ -790,6 +901,10 @@ def _compile_validator(
     return _validate
 
 
+def _word_set(entry: dict[str, Any], key: str) -> frozenset[str]:
+    return frozenset(str(word).lower() for word in (entry.get(key) or ()))
+
+
 def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> FingerprintSpec:
     spec_id = str(entry["id"])
     tier_raw = str(entry["tier"])
@@ -808,6 +923,12 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
                 f"Fingerprint '{spec_id}' references unknown column_evidence '{evidence_name}'"
             )
 
+    repair_name = entry.get("column_repair")
+    if repair_name is not None and str(repair_name) not in COLUMN_REPAIR_HOOKS:
+        raise RuntimeError(
+            f"Fingerprint '{spec_id}' references unknown column_repair '{repair_name}'"
+        )
+
     raw_preprocess = entry.get("preprocess", defaults.get("preprocess", ()))
     preprocess = tuple(str(op) for op in (raw_preprocess or ()))
     regex_str = entry.get("regex")
@@ -819,6 +940,7 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         str(hook_spec) if hook_spec is not None else None,
     )
 
+    strict_hook = entry.get("validator_without_header")
     pii_label_raw = entry.get("pii_label")
     hook = str(hook_spec) if hook_spec is not None else None
     dictionary = hook.split(":", 1)[1] if hook is not None and hook.startswith("dict:") else None
@@ -832,7 +954,7 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         pii_level=pii_raw,  # type: ignore[arg-type]
         is_pii=pii_raw in _PII_WITHHOLD_LEVELS,
         pii_label=str(pii_label_raw) if pii_label_raw is not None else None,
-        header_priors=frozenset(str(h).lower() for h in (entry.get("header_priors") or ())),
+        header_priors=_word_set(entry, "header_priors"),
         min_samples=int(entry.get("min_samples", defaults.get("min_samples", 2))),
         min_distinct=int(entry.get("min_distinct", defaults.get("min_distinct", 1))),
         match_threshold=float(entry.get("match_threshold", defaults.get("match_threshold", 0.95))),
@@ -843,6 +965,14 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         codes=DICTIONARIES[dictionary] if dictionary is not None else None,
         validator_hook=hook,
         fully_expressed=hook is None or dictionary is not None,
+        validator_without_header=(
+            _compile_validator(spec_id, preprocess, None, str(strict_hook))
+            if strict_hook is not None
+            else None
+        ),
+        header_conflicts=_word_set(entry, "header_conflicts"),
+        constant_priors=_word_set(entry, "constant_priors"),
+        column_repair=COLUMN_REPAIR_HOOKS[str(repair_name)] if repair_name is not None else None,
     )
 
 
@@ -893,27 +1023,120 @@ _VALUE_PII_SPECS: tuple[FingerprintSpec, ...] = tuple(
 )
 
 
-def pii_value_kind(value: str) -> str | None:
-    """Return a personal-data label for one raw value, or ``None``.
-
-    Value-level personal-data detection and column fingerprinting share one
-    set of checksum and syntax validators, so they cannot disagree.
-    """
-    v = value.strip()
-    if not v:
-        return None
-    for spec in _VALUE_PII_SPECS:
-        if spec.validator(v):
-            return spec.pii_label
-    return None
-
-
 def _has_header_prior(tokens: list[str], joined: str, priors: frozenset[str]) -> bool:
     if not priors:
         return False
     if any(t in priors for t in tokens):
         return True
     return any(p in joined for p in priors if len(p) >= 4)
+
+
+def _header_says_otherwise(tokens: list[str], prior: bool, conflicts: frozenset[str]) -> bool:
+    """Whether the header names a different type, as ``app_version`` does for IPv4.
+
+    When it names both, the last word decides: ``host_version`` is a version and
+    ``release_host`` a host.
+    """
+    if not conflicts or not tokens:
+        return False
+    return tokens[-1] in conflicts or (not prior and any(t in conflicts for t in tokens))
+
+
+def _validator_for(spec: FingerprintSpec, prior: bool) -> Callable[[str], bool]:
+    if prior or spec.validator_without_header is None:
+        return spec.validator
+    return spec.validator_without_header
+
+
+def pii_value_kind(value: str, *, column_name: str | None = None) -> str | None:
+    """Return a personal-data label for one raw value, or ``None``.
+
+    ``column_name`` settles values that could be several things: ``555-0100`` is
+    a phone number in a column called ``phone``, and ``1.2.3.4`` is no IP address
+    in one called ``app_version``. Without it, a phone number must be recognisable
+    on its own (:func:`is_full_phone`) and ``1.2.3.4`` is an IP address.
+
+    Given the same column name, this and :func:`fingerprint_column` run the same
+    checks on a value.
+    """
+    v = value.strip()
+    if not v:
+        return None
+    tokens = header_tokens(column_name or "")
+    joined = "_".join(tokens)
+    for spec in _VALUE_PII_SPECS:
+        prior = _has_header_prior(tokens, joined, spec.header_priors)
+        if _header_says_otherwise(tokens, prior, spec.header_conflicts):
+            continue
+        if _validator_for(spec, prior)(v):
+            return spec.pii_label
+    return None
+
+
+@dataclass
+class _Tally:
+    """How one rule judged a column's values."""
+
+    matched: int = 0
+    judged: int = 0
+    placeholders: int = 0
+    repaired: int = 0
+    codes: set[str] = field(default_factory=set)
+
+
+def _tally(
+    spec: FingerprintSpec,
+    counts: Mapping[str, int],
+    placeholders: set[str],
+    tokens: list[str],
+    prior: bool,
+) -> _Tally:
+    """Judge each distinct value once, undoing number damage if ``prior``."""
+    validator = _validator_for(spec, prior)
+    whole: dict[str, str] = {}
+    lost: dict[str, str] = {}
+    if prior:
+        whole = {v: m.group(1) for v in counts if (m := _INTEGRAL_FLOAT_RE.match(v))}
+        if spec.column_repair is not None:
+            as_whole: Counter[str] = Counter()
+            for v, n in counts.items():
+                if v not in placeholders:
+                    as_whole[whole.get(v, v)] += n
+            lost = spec.column_repair(tokens, as_whole)
+
+    result = _Tally()
+    for v, n in counts.items():
+        code = v
+        ok = validator(v)
+        if not ok and prior:
+            code = whole.get(v, v)
+            code = lost.get(code, code)
+            ok = code != v and validator(code)
+            if ok:
+                result.repaired += n
+        if ok:
+            result.matched += n
+            result.codes.add(code)
+        elif v in placeholders:
+            result.placeholders += n
+            continue
+        result.judged += n
+    return result
+
+
+def _enough_distinct(
+    spec: FingerprintSpec, codes: set[str], tokens: list[str], prior: bool
+) -> bool:
+    """Whether the distinct values that matched are enough to trust the rule."""
+    if spec.tier != "dictionary":
+        return prior or len(codes) >= spec.min_distinct
+    if not prior:
+        return sum(code.lower() not in _EVERYDAY_WORDS for code in codes) >= spec.min_distinct
+    if len(codes) >= 2:
+        return True
+    return any(t in spec.constant_priors for t in tokens) and not any(
+        code.lower() in _NOT_A_CONSTANT_CODE for code in codes
+    )
 
 
 def fingerprint_column(
@@ -930,10 +1153,12 @@ def fingerprint_column(
     matches both USPS states and ISO-3166 alpha-2 identically, so neither is
     guessed).
     """
-    cleaned = [str(v).strip() for v in values if v is not None and str(v).strip()]
-    if not cleaned:
+    cleaned = [text for v in values if v is not None and (text := str(v).strip())]
+    counts = Counter(cleaned)
+    placeholders = {v for v in counts if v.lower() in PLACEHOLDERS}
+    present = [v for v in cleaned if v not in placeholders]
+    if not present:
         return None
-    distinct_count = len(set(cleaned))
     tokens = header_tokens(column_name)
     joined = "_".join(tokens)
     table_tokens = header_tokens(table_name or "")
@@ -946,6 +1171,8 @@ def fingerprint_column(
         if len(cleaned) < spec.min_samples:
             continue
         prior = _has_header_prior(tokens, joined, spec.header_priors)
+        if _header_says_otherwise(tokens, prior, spec.header_conflicts):
+            continue
         # Allow table-name prior only for prior_required specs on generic column names
         if (
             not prior
@@ -955,23 +1182,18 @@ def fingerprint_column(
         ):
             prior = _has_header_prior(table_tokens, "_".join(table_tokens), spec.header_priors)
 
-        if spec.tier == "prior_required":
-            evidence_ok = bool(spec.column_evidence and spec.column_evidence(cleaned))
-            if not prior and not evidence_ok:
-                continue
-        elif spec.tier == "dictionary":
-            required_distinct = 2 if prior else spec.min_distinct
-            if distinct_count < required_distinct:
-                continue
-
-        matched = sum(1 for v in cleaned if spec.validator(v))
-        rate = matched / len(cleaned)
-        if rate < spec.match_threshold:
+        if (
+            spec.tier == "prior_required"
+            and not prior
+            and not (spec.column_evidence and spec.column_evidence(present))
+        ):
             continue
 
-        # Lowercase-only ISO 639-1 shouldn't hijack generic columns without a prior
-        # unless enough distinct codes are present.
-        if spec.spec_id == "iso_language_alpha2" and not prior and distinct_count < 4:
+        tally = _tally(spec, counts, placeholders, tokens, prior)
+        if not tally.matched or tally.judged < spec.min_samples:
+            continue
+        rate = tally.matched / tally.judged
+        if rate < spec.match_threshold or not _enough_distinct(spec, tally.codes, tokens, prior):
             continue
 
         match = FingerprintMatch(
@@ -981,11 +1203,13 @@ def fingerprint_column(
             tier=spec.tier,
             is_pii=spec.is_pii,
             match_rate=rate,
-            matched_count=matched,
-            sample_count=len(cleaned),
+            matched_count=tally.matched,
+            sample_count=tally.judged,
             header_matched=prior,
             domain=spec.domain,
             pii_level=spec.pii_level,
+            placeholder_count=tally.placeholders,
+            repaired_count=tally.repaired,
         )
         # Score prioritizes: (tier, header_prior, match_rate, any_header_or_table_prior).
         # Because Python's sort is stable, YAML order breaks exact ties (more specific first).

@@ -1,0 +1,97 @@
+# Which columns of the BIRD benchmark databases hold a standard type.
+#
+# Labels only: no BIRD data is stored here. Every column that is not listed must
+# get no match. The list was read column by column against the values, starting from
+# what the library reported, so it says little about types the library does not know.
+#
+# 67 columns. Checked by tests/test_labelled_columns.py when COLUMN_FINGERPRINTS_BIRD_DIR
+# names the directory that holds <database>/<database>.sqlite.
+
+california_schools:
+  "schools.Zip": us_zip
+  "schools.State": us_state_code
+  "schools.MailZip": us_zip
+  "schools.MailState": us_state_code
+  "schools.Phone": phone
+  "schools.OpenDate": iso_date
+  "schools.ClosedDate": iso_date
+  "schools.AdmEmail1": email
+  "schools.AdmEmail2": email
+  "schools.AdmEmail3": email
+  "schools.LastUpdate": iso_date
+
+card_games:
+  "cards.mtgjsonV4Id": uuid
+  "cards.scryfallId": uuid
+  "cards.scryfallIllustrationId": uuid
+  "cards.scryfallOracleId": uuid
+  "cards.uuid": uuid
+  "foreign_data.uuid": uuid
+  "legalities.uuid": uuid
+  "sets.releaseDate": iso_date
+  "rulings.date": iso_date
+  "rulings.uuid": uuid
+
+codebase_community:
+  "badges.Date": iso_timestamp
+  "comments.CreationDate": iso_timestamp
+  "postHistory.RevisionGUID": uuid
+  "postHistory.CreationDate": iso_timestamp
+  "postLinks.CreationDate": iso_timestamp
+  "posts.CreaionDate": iso_timestamp
+  "posts.LasActivityDate": iso_timestamp
+  "posts.LastEditDate": iso_timestamp
+  "posts.CommunityOwnedDate": iso_timestamp
+  "posts.ClosedDate": iso_timestamp
+  "users.CreationDate": iso_timestamp
+  "users.LastAccessDate": iso_timestamp
+  "users.WebsiteUrl": url
+  "users.ProfileImageUrl": url
+  "votes.CreationDate": iso_date
+
+debit_card_specializing:
+  "customers.Currency": iso_currency
+  "gasstations.Country": iso_country_alpha3
+  "transactions_1k.Date": iso_date
+
+european_football_2:
+  "Player_Attributes.date": iso_timestamp
+  "Player.birthday": iso_timestamp
+  "Team_Attributes.date": iso_timestamp
+  "Match.date": iso_timestamp
+
+financial:
+  "account.date": iso_date
+  "card.issued": iso_date
+  "client.birth_date": iso_date
+  "loan.date": iso_date
+  "trans.date": iso_date
+
+formula_1:
+  "circuits.url": url
+  "constructors.url": url
+  "drivers.dob": iso_date
+  "drivers.url": url
+  "seasons.url": url
+  "races.date": iso_date
+  "races.url": url
+
+student_club:
+  "event.event_date": iso_timestamp
+  "zip_code.short_state": us_state_code
+  "expense.expense_date": iso_date
+  "income.date_received": iso_date
+  "member.email": email
+  "member.phone": phone
+  "member.zip": us_zip
+
+thrombosis_prediction:
+  "Examination.Examination Date": iso_date
+  "Patient.Birthday": iso_date
+  "Patient.Description": iso_date
+  "Patient.First Date": iso_date
+  "Laboratory.Date": iso_date
+
+superhero: {}
+
+toxicology: {}
