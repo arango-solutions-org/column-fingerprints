@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from column_fingerprints.core import (
     CHECKSUM_VALIDATORS,
+    COLUMN_CHECK_HOOKS,
     COLUMN_EVIDENCE_HOOKS,
     COLUMN_REPAIR_HOOKS,
     CUSTOM_VALIDATORS,
@@ -39,10 +40,11 @@ from column_fingerprints.core import (
     spec_by_id,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "CHECKSUM_VALIDATORS",
+    "COLUMN_CHECK_HOOKS",
     "COLUMN_EVIDENCE_HOOKS",
     "COLUMN_REPAIR_HOOKS",
     "CUSTOM_VALIDATORS",

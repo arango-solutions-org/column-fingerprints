@@ -2,7 +2,7 @@
 
 Recognise standard identifiers, codes and formats from a sample of a column's values: an
 IBAN, an ISIN, a vehicle identification number, an ISO country code, a UUID, an ISO 8601
-date, and 40 more. Where a standard has a check digit, the check digit is verified, so a
+date, and 46 more. Where a standard has a check digit, the check digit is verified, so a
 column of random 12-character strings is not called an ISIN.
 
 It works on plain strings, so it serves any source: a SQL table, a CSV file, or a field
@@ -97,6 +97,19 @@ how many.
 Both counts matter if you restate the rule as a constraint. When either is above zero,
 some stored values do not fit the rule's `regex`.
 
+## Dates, times, years and positions
+
+- **Dates** written `12/31/2020` or `31/12/2020` match only when the values show which
+  part is the month. If every value fits both orders (`03/04/2020`), or the two orders
+  are mixed, no type is returned. Dots (`31.12.2020`) are always read day first. The year
+  must have four digits, and a date followed by a time does not match.
+- **Times** are 24-hour (`09:41`, `09:41:00`). Without a column name that suggests a
+  time, the seconds must be there. A name that suggests a length (`duration`,
+  `run_time`), or a column where every value starts with `00:`, does not match.
+- **Years** (1000 to 2099), **latitude** and **longitude** are plain numbers, so the
+  column name must say what they are. At least a quarter of the coordinates must have
+  decimals.
+
 ## How it avoids false matches
 
 Each type sits in one of three tiers:
@@ -105,7 +118,7 @@ Each type sits in one of three tiers:
 | --- | --- |
 | `checksum` | A check digit or a strict syntax (RFC, ISO). At least 95% of the values must pass. |
 | `dictionary` | A small closed list, such as ISO 4217 currencies. At least 95% must be on the list and enough distinct codes must appear, not counting codes that are also everyday words (`IS`, `TO`, `ALL`). A column that holds one code throughout matches only if its name says what it is (`state`, `country`). When two lists fit equally (`CA`, `DE`, `IN` are both US states and countries) and the column name does not settle it, no type is returned. |
-| `prior_required` | A fixed-length code that ordinary numbers also fit, such as a 9-digit routing number or a 5-digit ZIP code. The column name must say so (`routing`, `zip`), or the values must carry the format's own mark (ZIP+4, a hyphenated EIN). |
+| `prior_required` | A fixed-length code that ordinary numbers also fit, such as a 9-digit routing number or a 5-digit ZIP code. The column name must say so (`routing`, `zip`, `year`), or the values must carry the format's own mark (ZIP+4, a hyphenated EIN). |
 
 ## Types
 
@@ -127,6 +140,9 @@ Each type sits in one of three tiers:
 | MAC Address | IEEE EUI-48 | checksum | low |
 | ISO 8601 Timestamp | ISO 8601 / RFC 3339 | checksum | none |
 | ISO 8601 Date | ISO 8601 YYYY-MM-DD | checksum | none |
+| Date (MM/DD/YYYY) | US month-day-year | checksum | none |
+| Date (DD/MM/YYYY) | Day-month-year | checksum | none |
+| Time of Day | ISO 8601 hh:mm[:ss] | checksum | none |
 | IANA Time Zone | IANA tzdb | checksum | none |
 | BCP 47 Locale Tag | BCP 47 | checksum | none |
 | Vehicle Identification Number (VIN) | ISO 3779 / Mod 11 | checksum | medium |
@@ -157,6 +173,9 @@ Each type sits in one of three tiers:
 | Uber H3 Spatial Index | Uber H3 64-bit hex | prior_required | none |
 | IMEI Mobile Device Identifier | GSMA / Luhn | prior_required | high |
 | Unix Epoch Timestamp | POSIX seconds/ms | prior_required | none |
+| Calendar Year | ISO 8601 YYYY | prior_required | none |
+| Latitude | ISO 6709 decimal degrees | prior_required | quasi |
+| Longitude | ISO 6709 decimal degrees | prior_required | quasi |
 
 Personal-data levels `medium` and above set `is_pii`. Those with a label (IBAN, payment
 card, email, SSN, JWT, IP address, phone) are also what `pii_value_kind` reports.

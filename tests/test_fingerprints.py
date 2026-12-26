@@ -437,6 +437,65 @@ class TestCodesStoredAsNumbers:
         assert (match.repaired_count, match.placeholder_count) == (0, 0)
 
 
+class TestDatesTimesYearsAndPositions:
+    def test_a_date_order_may_have_a_few_contradictions_but_not_many(self):
+        us = ["12/31/2020"] * 40
+        assert cf.fingerprint_column("d", [*us, "31/12/2020"]).spec_id == "mdy_date"
+        assert cf.fingerprint_column("d", [*us, *["31/12/2020"] * 4]) is None
+
+    def test_mostly_ambiguous_dates_are_settled_by_the_clear_ones(self):
+        # 96% of these also fit month-first; the one clear value says otherwise.
+        values = [*["01/02/2020"] * 24, "31/12/2020"]
+        assert cf.fingerprint_column("d", values).spec_id == "dmy_date"
+
+    @pytest.mark.parametrize(
+        ("value", "mdy", "dmy"),
+        [
+            ("02/29/2020", True, False),
+            ("02/29/2021", False, False),  # not a leap year
+            ("29.02.2020", False, True),
+            ("12.31.2020", False, False),  # dots are never month-first
+            ("12/31-2020", False, False),  # one separator throughout
+            ("12/31/20", False, False),
+            ("03/04/2020", True, True),
+            ("12/31/9999", True, False),
+            ("4.7.3056", False, False),
+        ],
+    )
+    def test_numeric_dates(self, value, mdy, dmy):
+        assert (cf.is_mdy_date(value), cf.is_dmy_date(value)) == (mdy, dmy)
+        for spec_id, expected in (("mdy_date", mdy), ("dmy_date", dmy)):
+            assert cf._SPECS_BY_ID[spec_id].validator(value) is expected
+
+    def test_a_date_is_not_a_phone_number_even_in_a_phone_like_column(self):
+        # "cancelled" contains "cell".
+        assert cf.pii_value_kind("12-31-2020", column_name="cancelled") is None
+        assert cf.pii_value_kind("555-0100", column_name="cell") == "phone number"
+
+    @pytest.mark.parametrize("value", ["24:00:00", "9:41:00", "12:60", "23:59:60", "09:41 AM"])
+    def test_what_is_not_an_iso_time(self, value):
+        assert not cf._SPECS_BY_ID["iso_time"].validator(value)
+
+    def test_the_whole_rule_for_years_times_and_positions_is_the_regex(self):
+        for spec_id in ("year", "iso_time", "latitude", "longitude"):
+            assert cf._SPECS_BY_ID[spec_id].fully_expressed
+        for spec_id in ("mdy_date", "dmy_date"):  # 02/30/2020 fits the regex
+            assert not cf._SPECS_BY_ID[spec_id].fully_expressed
+
+    @pytest.mark.parametrize(
+        ("spec_id", "good", "bad"),
+        [
+            ("latitude", ["90", "-90.0", "0", "+12.5", "89.999"], ["90.1", "91", "-122.1", "1."]),
+            ("longitude", ["180", "-180.00", "179.99", "7"], ["180.1", "181", "200", "007"]),
+            ("year", ["1000", "1753", "2099"], ["0999", "2100", "20", "20201"]),
+        ],
+    )
+    def test_ranges(self, spec_id, good, bad):
+        spec = cf._SPECS_BY_ID[spec_id]
+        assert all(spec.validator(v) for v in good)
+        assert not any(spec.validator(v) for v in bad)
+
+
 class TestYamlRegistryLoader:
     def test_registry_loads_and_has_unique_ids(self):
         specs = cf.load_fingerprint_specs()
@@ -502,6 +561,14 @@ class TestYamlRegistryLoader:
                 "tier": "prior_required",
                 "regex": "^a$",
                 "column_repair": "nonexistent_repair",
+            },
+            {
+                "id": "bad_column_check",
+                "label": "X",
+                "standard": "S",
+                "tier": "checksum",
+                "regex": "^a$",
+                "column_check": "nonexistent_check",
             },
             {
                 "id": "bad_strict_validator",

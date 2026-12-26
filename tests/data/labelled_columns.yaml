@@ -34,6 +34,31 @@
 - {column: PostalCode, table: Customer, like: Chinook, expect: null,
    values: ["94040", "10012", "1010", "H2G 1A7", "01007-010", "0171", "70174"]}
 - {column: postcode, expect: null, values: ["10115", "20095", "80331", "50667", "1010", "8001"]}
+- {column: long_shots, table: Player_Attributes, like: european_football_2, expect: null,
+   values: [35, 34, 62, 60, 59, 58]}
+- {column: long_term_rate, expect: null, values: ["4.25", "4.5", "3.75"]}
+- {column: lat_ms, expect: null, values: ["12.53", "45.21", "8.07"]}
+- {column: long, expect: null, values: ["12", "45", "8"]}
+- {column: lon_error, expect: null, values: ["0.12", "0.5", "0.031"]}
+- {column: lat, expect: null, values: ["12", "45", "8"]}
+- {column: score, expect: null, values: ["37.65", "52.91", "80.24"]}
+- {column: latitude, expect: null, values: ["-122.0971", "-121.9939", "-118.2437"]}
+- {column: frameVersion, table: cards, like: card_games, expect: null, values: ["2003", "1993", "2015"]}
+- {column: id, table: seasons_by_year, expect: null, values: ["1001", "1002", "1003"]}
+- {column: yearly_income, expect: null, values: ["1500", "1800", "2000"]}
+- {column: sales_per_year, expect: null, values: ["1500", "1800", "2000"]}
+- {column: season, table: Match, like: european_football_2, expect: null,
+   values: ["2008/2009", "2009/2010", "2010/2011"]}
+- {column: time, table: lapTimes, like: formula_1, expect: null,
+   values: ["1:52.965", "1:41.865", "1:40.869"]}
+- {column: run_time, expect: null, values: ["02:15", "01:48", "01:32"]}
+- {column: duration, expect: null, values: ["01:31:18", "02:10:45", "01:12:09"]}
+- {column: track_time, expect: null, values: ["00:03:45", "00:04:12", "00:02:58"]}
+- {column: result, expect: null, values: ["02:01", "03:00", "01:01"]}
+- {column: invoice_date, expect: null, values: ["01/02/2020", "03/04/2020", "05/06/2020"]}
+- {column: invoice_date, expect: null, values: ["31/12/2020", "12/31/2020", "25/11/2020", "11/25/2020"]}
+- {column: invoice_date, expect: null, values: ["02/30/2020", "13/13/2020", "00/10/2020"]}
+- {column: d, expect: null, values: ["4.7.3056", "4.7.3190", "4.8.3752.0"]}
 
 # --- Real types --------------------------------------------------------------
 - {column: State, table: schools, like: california_schools, expect: us_state_code,
@@ -80,3 +105,27 @@
    values: ["http://example.org/wiki/A", "http://example.org/wiki/B"]}
 - {column: PostalCode, table: Employee, like: Chinook, expect: ca_postal,
    values: ["T5K 2N1", "T2P 2T3", "T3B 1Y7"]}
+- {column: Latitude, table: schools, like: california_schools, expect: latitude,
+   values: ["37.658212", "37.521436", "34.05"]}
+- {column: Longitude, table: schools, like: california_schools, expect: longitude,
+   values: ["-122.09713", "-121.99391", "-118.24"]}
+- {column: lat, table: circuits, like: formula_1, expect: latitude, values: [2.76083, 26.0325, 45.5]}
+- {column: lng, table: circuits, like: formula_1, expect: longitude, values: [101.738, 50.5106, 2.26111]}
+- {column: geo_long, expect: longitude, values: ["72.847", "72.9594", "-0.1276"]}
+- {column: lon, expect: longitude, values: ["0", "2.5", "5", "7.5", "10"]}
+- {column: year, table: races, like: formula_1, expect: year, values: [2009, 2008, 1950]}
+- {column: yearBuilt, expect: year, values: ["1987.0", "2003.0", "1921.0"]}
+- {column: fiscal_year, expect: year, values: ["2019"], repeat: 50}
+- {column: Time, table: transactions_1k, like: debit_card_specializing, expect: iso_time,
+   values: ["09:41:00", "10:03:00", "13:53:00"]}
+- {column: opens_at, expect: iso_time, values: ["08:00", "09:30", "10:00"]}
+- {column: c1, expect: iso_time, values: ["08:00:00", "09:30:00", "17:45:10.250"]}
+- {column: hire_date, expect: mdy_date, values: ["01/02/2020", "12/31/2020", "7/4/2021"]}
+- {column: c1, expect: mdy_date, values: ["12-31-2020", "01-15-2021", "02-20-2021"]}
+- {column: end_date, expect: mdy_date, values: ["12/31/9999", "06/30/2021", "12/31/9999"]}
+- {column: cancelled, expect: mdy_date, values: ["12-31-2020", "01-15-2021", "02-20-2021"]}
+- {column: birth_date, expect: dmy_date, values: ["01/02/1980", "31/12/1975", "15/6/1990"]}
+- {column: d, expect: dmy_date, values: ["31.12.2020", "15.10.2020", "20.11.2021"]}
+- {column: released, expect: dmy_date, values: ["5.3.2020", "15.4.2020", "20.11.2021"]}
+- {column: datum, expect: dmy_date, values: ["01.02.2020", "03.04.2020", "05.06.2020"]}
+- {column: build, expect: semver, values: ["5.3.2020", "15.4.2020", "20.11.2021"]}

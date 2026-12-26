@@ -24,6 +24,11 @@
 #   constant_priors          - words clear enough for a dictionary column that holds
 #                              one code throughout
 #   column_repair            - undoes number damage when a header prior matches
+#   header_exclusions        - words that rule the type out wherever they stand
+#                              (header_conflicts yields to a prior in the last word)
+#   last_word_priors         - words that hint at the type only as the last word
+#   table_prior              - false: the table's name never stands in for the column's
+#   column_check             - a check on all the values together, always required
 #
 # PII sensitivity levels:
 #   none | low | quasi -> is_pii = False
@@ -205,6 +210,42 @@ fingerprints:
     regex: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     validator: "func:iso_date"
     header_priors: [date, day, dob, birth, start, end]
+
+  # Precedes semver and phone, which also fit 31.12.2020 and 12-31-2020.
+  - id: mdy_date
+    label: "Date (MM/DD/YYYY)"
+    standard: "US month-day-year"
+    domain: temporal
+    tier: checksum
+    regex: "^((0?[1-9]|1[0-2])/(0?[1-9]|[12][0-9]|3[01])/|(0?[1-9]|1[0-2])-(0?[1-9]|[12][0-9]|3[01])-)((1[7-9]|20)[0-9]{2}|9999)$"
+    validator: "func:mdy_date"
+    column_check: month_comes_first
+    header_priors: [date, day, dob, birth, start, end]
+
+  - id: dmy_date
+    label: "Date (DD/MM/YYYY)"
+    standard: "Day-month-year"
+    domain: temporal
+    tier: checksum
+    regex: "^((0?[1-9]|[12][0-9]|3[01])/(0?[1-9]|1[0-2])/|(0?[1-9]|[12][0-9]|3[01])-(0?[1-9]|1[0-2])-|(0?[1-9]|[12][0-9]|3[01])\\.(0?[1-9]|1[0-2])\\.)((1[7-9]|20)[0-9]{2}|9999)$"
+    validator: "func:dmy_date"
+    column_check: day_comes_first
+    header_conflicts: [version, ver, semver, build, firmware, revision, rev]
+    header_priors: [date, day, dob, birth, start, end, release]
+
+  - id: iso_time
+    label: "Time of Day"
+    standard: "ISO 8601 hh:mm[:ss]"
+    domain: temporal
+    tier: checksum
+    regex: "^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)?(Z|[+-][0-9]{2}:?[0-9]{2})?$"
+    validator_without_header: "func:clock_time"
+    column_check: not_all_in_the_first_hour
+    header_exclusions:
+      [duration, elapsed, lap, split, length, run, runtime, running, lifetime, uptime, downtime,
+       overtime, playtime, play, playing, travel, transit, wait, waiting, cook, cooking, prep,
+       lead, response, processing, delay, remaining, total, avg, average, hours, minutes, score]
+    header_priors: [time, clock, at, open, opens, close, closes, start, end, depart, departure, arrive, arrival]
 
   - id: iana_timezone
     label: "IANA Time Zone"
@@ -527,3 +568,39 @@ fingerprints:
     validator: "func:unix_epoch"
     min_samples: 3
     header_priors: [epoch, unix, timestamp, ts, time, created, updated]
+
+  - id: year
+    label: "Calendar Year"
+    standard: "ISO 8601 YYYY"
+    domain: temporal
+    tier: prior_required
+    regex: "^(1[0-9]|20)[0-9]{2}$"
+    table_prior: false
+    header_exclusions:
+      [yearly, per, light, income, salary, sales, revenue, amount, amt, total, sum, count, balance,
+       price, cost, budget, profit, rate, avg, average, mean, hours, days, miles, mileage]
+    header_priors: [year, yr, yyyy, fy, founded, established, vintage]
+
+  - id: latitude
+    label: "Latitude"
+    standard: "ISO 6709 decimal degrees"
+    domain: geographic
+    tier: prior_required
+    pii: quasi
+    regex: "^[+-]?(90(\\.0+)?|[1-8]?[0-9](\\.[0-9]+)?)$"
+    column_check: often_fractional
+    header_exclusions: &not_a_position
+      [error, accuracy, precision, delta, offset, diff, std, stddev, variance, ms, sec, how]
+    header_priors: [lat, latitude]
+
+  - id: longitude
+    label: "Longitude"
+    standard: "ISO 6709 decimal degrees"
+    domain: geographic
+    tier: prior_required
+    pii: quasi
+    regex: "^[+-]?(180(\\.0+)?|(1[0-7][0-9]|[1-9]?[0-9])(\\.[0-9]+)?)$"
+    column_check: often_fractional
+    header_exclusions: *not_a_position
+    header_priors: [lon, lng, longitude]
+    last_word_priors: [long]

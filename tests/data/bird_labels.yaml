@@ -4,7 +4,7 @@
 # get no match. The list was read column by column against the values, starting from
 # what the library reported, so it says little about types the library does not know.
 #
-# 67 columns. Checked by tests/test_labelled_columns.py when COLUMN_FINGERPRINTS_BIRD_DIR
+# 76 columns. Checked by tests/test_labelled_columns.py when COLUMN_FINGERPRINTS_BIRD_DIR
 # names the directory that holds <database>/<database>.sqlite.
 
 california_schools:
@@ -19,6 +19,8 @@ california_schools:
   "schools.AdmEmail2": email
   "schools.AdmEmail3": email
   "schools.LastUpdate": iso_date
+  "schools.Latitude": latitude
+  "schools.Longitude": longitude
 
 card_games:
   "cards.mtgjsonV4Id": uuid
@@ -53,6 +55,7 @@ debit_card_specializing:
   "customers.Currency": iso_currency
   "gasstations.Country": iso_country_alpha3
   "transactions_1k.Date": iso_date
+  "transactions_1k.Time": iso_time
 
 european_football_2:
   "Player_Attributes.date": iso_timestamp
@@ -68,13 +71,19 @@ financial:
   "trans.date": iso_date
 
 formula_1:
+  "circuits.lat": latitude
+  "circuits.lng": longitude
   "circuits.url": url
   "constructors.url": url
   "drivers.dob": iso_date
   "drivers.url": url
+  "pitStops.time": iso_time
   "seasons.url": url
+  "seasons.year": year
   "races.date": iso_date
+  "races.time": iso_time
   "races.url": url
+  "races.year": year
 
 student_club:
   "event.event_date": iso_timestamp

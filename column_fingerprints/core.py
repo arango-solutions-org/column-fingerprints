@@ -24,7 +24,9 @@ short code lists:
 * ``checksum`` (Tier A): mathematical check digits (Luhn, ISO 7064 Mod 97-10,
   ISO 7064 Mod 11-2, ISO 6166 ISIN, ISO 3779 VIN, ISO 6346 container, CAS
   Mod-10) or strict RFC/ISO syntax (UUID, ULID, Email, URL, IPv4/IPv6, MAC,
-  ISO 8601, IANA TZ, SemVer, Hex color, BCP 47, CA/UK postal).
+  ISO 8601, IANA TZ, SemVer, Hex color, BCP 47, CA/UK postal). Dates written
+  ``MM/DD/YYYY`` or ``DD/MM/YYYY`` are here too, but only when some value shows
+  which of the two orders the column uses.
 * ``dictionary`` (Tier B): small closed standards (ISO 3166-1 alpha-2/alpha-3,
   ISO 4217 currency, USPS states, Canadian provinces, ISO 639-1 language).
   Requires >=95% match *and* at least ``min_distinct`` distinct codes that are
@@ -34,7 +36,8 @@ short code lists:
   and one when the header names the type outright (``constant_priors``).
 * ``prior_required`` (Tier C): fixed-length codes that collide with ordinary
   IDs or short alphanumeric SKUs (ABA routing, CUSIP, NPI, ICD-10-CM, SWIFT/BIC,
-  GS1 GTIN, 5-digit US ZIP, EIN, SAM.gov UEI, DUNS, H3, IMEI, Unix epoch).
+  GS1 GTIN, 5-digit US ZIP, EIN, SAM.gov UEI, DUNS, H3, IMEI, Unix epoch), and
+  plain numbers that only a name explains (years, latitude, longitude).
   Requires a matching header-name token or unambiguous format evidence (such as
   ZIP+4 ``78701-1234``, hyphenated EIN, or trailing H3 resolution padding).
 
@@ -261,6 +264,11 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ISO_TS_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$"
 )
+_CLOCK_TIME_RE = re.compile(
+    r"^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:?[0-9]{2})?$"
+)
+_NUMERIC_DATE_RE = re.compile(r"^([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})$")
+_FRACTION_RE = re.compile(r"\.[0-9]*[1-9]")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _US_ZIP_PLUS4_RE = re.compile(r"^\d{5}-\d{4}$")
 _EIN_HYPHEN_RE = re.compile(r"^(\d{2})-(\d{7})$")
@@ -487,6 +495,8 @@ def is_phone(v: str) -> bool:
     """
     if _DATE_OR_TIME_RE.match(v) or _PLAIN_NUMBER_RE.match(v):
         return False
+    if is_mdy_date(v) or is_dmy_date(v):
+        return False
     # Exclude structured hyphenated codes that otherwise look like 7-9 digit phones:
     # ZIP+4 (5-4), EIN (2-7), SSN-shaped (3-2-4), hyphenated DUNS (2-3-4), CAS RN.
     if (
@@ -539,6 +549,41 @@ def is_iso_timestamp(v: str) -> bool:
         return False
 
 
+def is_clock_time(v: str) -> bool:
+    """A time of day with its seconds, recognisable without a column name.
+
+    ``09:41`` alone could be a score or a length in minutes and seconds.
+    """
+    return bool(_CLOCK_TIME_RE.match(v))
+
+
+def _is_numeric_date(v: str, *, month_first: bool) -> bool:
+    m = _NUMERIC_DATE_RE.match(v)
+    if not m or (month_first and m.group(2) == "."):
+        return False
+    first, second, year = int(m.group(1)), int(m.group(3)), int(m.group(4))
+    # 1753 is SQL Server's earliest date and 9999 the usual "no end date". Outside
+    # that, a dotted value is more likely a version number (``4.7.3056``).
+    if not (1700 <= year <= 2099 or year == 9999):
+        return False
+    month, day = (first, second) if month_first else (second, first)
+    try:
+        date(year, month, day)
+        return True
+    except ValueError:
+        return False
+
+
+def is_mdy_date(v: str) -> bool:
+    """A real date written month first: ``12/31/2020`` or ``12-31-2020``."""
+    return _is_numeric_date(v, month_first=True)
+
+
+def is_dmy_date(v: str) -> bool:
+    """A real date written day first: ``31/12/2020``, ``31-12-2020`` or ``31.12.2020``."""
+    return _is_numeric_date(v, month_first=False)
+
+
 def is_sha256(v: str) -> bool:
     return bool(_SHA256_RE.match(v)) and any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
 
@@ -589,6 +634,58 @@ def _has_h3_trailing_f_evidence(values: list[str]) -> bool:
     return all(_H3_TRAILING_F_RE.match(v.lower()) is not None for v in values)
 
 
+# ---------------------------------------------------------------------------
+# Column-level checks (every match of the rule must pass them, header or not)
+# ---------------------------------------------------------------------------
+
+
+def _date_order_shown(
+    values: list[str], this: Callable[[str], bool], other: Callable[[str], bool]
+) -> bool:
+    """Whether the values settle the order: ``03/04/2020`` is a date either way.
+
+    At least one must be a date only in this order, and at most one in twenty of
+    those that settle it may say the opposite.
+    """
+    ours = theirs = 0
+    for v in values:
+        fits, fits_other = this(v), other(v)
+        ours += fits and not fits_other
+        theirs += fits_other and not fits
+    return ours > 0 and theirs * 20 <= ours + theirs
+
+
+def _month_comes_first(values: list[str]) -> bool:
+    return _date_order_shown(values, is_mdy_date, is_dmy_date)
+
+
+def _day_comes_first(values: list[str]) -> bool:
+    return _date_order_shown(values, is_dmy_date, is_mdy_date)
+
+
+def _not_all_in_the_first_hour(values: list[str]) -> bool:
+    """Lengths written ``00:03:45`` fit a time of day, but all have zero hours."""
+    return any(":" in v and not v.startswith("00:") for v in values)
+
+
+def _often_fractional(values: list[str]) -> bool:
+    """Coordinates have decimals; ``long`` and ``lat`` name many whole numbers too.
+
+    A quarter is enough: on a grid in steps of 2.5 degrees half are whole.
+    """
+    return 4 * sum(_FRACTION_RE.search(v) is not None for v in values) >= len(values)
+
+
+#: Checks on a column's values as a whole. Unlike evidence, which can stand in for
+#: a header, a rule that names one never matches without it.
+COLUMN_CHECK_HOOKS: dict[str, Callable[[list[str]], bool]] = {
+    "month_comes_first": _month_comes_first,
+    "day_comes_first": _day_comes_first,
+    "not_all_in_the_first_hour": _not_all_in_the_first_hour,
+    "often_fractional": _often_fractional,
+}
+
+
 CHECKSUM_VALIDATORS: dict[str, Callable[[str], bool]] = {
     "luhn": luhn_ok,
     "payment_card": is_payment_card,
@@ -613,6 +710,9 @@ CUSTOM_VALIDATORS: dict[str, Callable[[str], bool]] = {
     "full_phone": is_full_phone,
     "iso_date": is_iso_date,
     "iso_timestamp": is_iso_timestamp,
+    "clock_time": is_clock_time,
+    "mdy_date": is_mdy_date,
+    "dmy_date": is_dmy_date,
     "iana_timezone": is_iana_timezone,
     "bcp47_locale": is_bcp47_locale,
     "sha256": is_sha256,
@@ -732,6 +832,16 @@ class FingerprintSpec:
     #: Header words clear enough for a code-list column with one distinct value.
     constant_priors: frozenset[str] = frozenset()
     column_repair: Callable[[Sequence[str], Mapping[str, int]], dict[str, str]] | None = None
+    #: Header words that rule the type out wherever they stand (``elapsed_time``).
+    header_exclusions: frozenset[str] = frozenset()
+    #: Words that hint at the type only as the last word of the header: ``geo_long``
+    #: is a longitude and ``long_shots`` is not.
+    last_word_priors: frozenset[str] = frozenset()
+    #: Whether the table's name may stand in for the header on a column called
+    #: ``id`` or ``code``. Not for a year: ``seasons_by_year.id`` is not one.
+    table_prior: bool = True
+    #: A check on all the values together, which every match must pass.
+    column_check: Callable[[list[str]], bool] | None = None
 
     def __post_init__(self) -> None:
         if self.codes is None and self.dictionary is not None:
@@ -929,6 +1039,12 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
             f"Fingerprint '{spec_id}' references unknown column_repair '{repair_name}'"
         )
 
+    check_name = entry.get("column_check")
+    if check_name is not None and str(check_name) not in COLUMN_CHECK_HOOKS:
+        raise RuntimeError(
+            f"Fingerprint '{spec_id}' references unknown column_check '{check_name}'"
+        )
+
     raw_preprocess = entry.get("preprocess", defaults.get("preprocess", ()))
     preprocess = tuple(str(op) for op in (raw_preprocess or ()))
     regex_str = entry.get("regex")
@@ -973,6 +1089,10 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         header_conflicts=_word_set(entry, "header_conflicts"),
         constant_priors=_word_set(entry, "constant_priors"),
         column_repair=COLUMN_REPAIR_HOOKS[str(repair_name)] if repair_name is not None else None,
+        header_exclusions=_word_set(entry, "header_exclusions"),
+        last_word_priors=_word_set(entry, "last_word_priors"),
+        table_prior=bool(entry.get("table_prior", True)),
+        column_check=COLUMN_CHECK_HOOKS[str(check_name)] if check_name is not None else None,
     )
 
 
@@ -1031,12 +1151,22 @@ def _has_header_prior(tokens: list[str], joined: str, priors: frozenset[str]) ->
     return any(p in joined for p in priors if len(p) >= 4)
 
 
-def _header_says_otherwise(tokens: list[str], prior: bool, conflicts: frozenset[str]) -> bool:
+def _header_names(spec: FingerprintSpec, tokens: list[str], joined: str) -> bool:
+    """Whether the column's own name hints at the type."""
+    if tokens and tokens[-1] in spec.last_word_priors:
+        return True
+    return _has_header_prior(tokens, joined, spec.header_priors)
+
+
+def _header_says_otherwise(spec: FingerprintSpec, tokens: list[str], prior: bool) -> bool:
     """Whether the header names a different type, as ``app_version`` does for IPv4.
 
     When it names both, the last word decides: ``host_version`` is a version and
-    ``release_host`` a host.
+    ``release_host`` a host. An exclusion decides wherever it stands.
     """
+    if any(t in spec.header_exclusions for t in tokens):
+        return True
+    conflicts = spec.header_conflicts
     if not conflicts or not tokens:
         return False
     return tokens[-1] in conflicts or (not prior and any(t in conflicts for t in tokens))
@@ -1065,8 +1195,8 @@ def pii_value_kind(value: str, *, column_name: str | None = None) -> str | None:
     tokens = header_tokens(column_name or "")
     joined = "_".join(tokens)
     for spec in _VALUE_PII_SPECS:
-        prior = _has_header_prior(tokens, joined, spec.header_priors)
-        if _header_says_otherwise(tokens, prior, spec.header_conflicts):
+        prior = _header_names(spec, tokens, joined)
+        if _header_says_otherwise(spec, tokens, prior):
             continue
         if _validator_for(spec, prior)(v):
             return spec.pii_label
@@ -1170,12 +1300,13 @@ def fingerprint_column(
     for spec in specs:
         if len(cleaned) < spec.min_samples:
             continue
-        prior = _has_header_prior(tokens, joined, spec.header_priors)
-        if _header_says_otherwise(tokens, prior, spec.header_conflicts):
+        prior = _header_names(spec, tokens, joined)
+        if _header_says_otherwise(spec, tokens, prior):
             continue
         # Allow table-name prior only for prior_required specs on generic column names
         if (
             not prior
+            and spec.table_prior
             and spec.tier == "prior_required"
             and tokens
             and tokens[-1] in {"code", "id", "num", "number", "no"}
@@ -1194,6 +1325,8 @@ def fingerprint_column(
             continue
         rate = tally.matched / tally.judged
         if rate < spec.match_threshold or not _enough_distinct(spec, tally.codes, tokens, prior):
+            continue
+        if spec.column_check is not None and not spec.column_check(present):
             continue
 
         match = FingerprintMatch(

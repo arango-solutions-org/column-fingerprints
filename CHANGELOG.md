@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.0 (2026-12-25)
+
+Six new types: 52 in all.
+
+- `mdy_date` (`12/31/2020`) and `dmy_date` (`31/12/2020`, `31.12.2020`). A column where
+  every value fits both orders, or that mixes them, gets no type.
+- `iso_time`: a 24-hour time of day, `09:41` or `09:41:00`.
+- `year`, `latitude` and `longitude`, when the column name says so.
+
+Changed results for existing types:
+
+- Dates with dots (`31.12.2020`) were called semantic versions. They are now `dmy_date`.
+- A date such as `12-31-2020` is no longer a phone number in a column whose name looks
+  like a phone's. `cancelled` does, because it contains "cell". `pii_value_kind` and
+  `is_phone` follow the same rule.
+
+Added:
+
+- `COLUMN_CHECK_HOOKS`, and rule settings `column_check`, `header_exclusions`,
+  `last_word_priors` and `table_prior`.
+- Labels for the 9 BIRD columns that hold one of the new types. The rules were written
+  with BIRD in view. On about 2,900 columns of other public and sample data, not used to
+  write them, every new match was right when read by hand and no existing type changed.
+  One threshold was lowered after seeing that data.
+
+Not covered: two-digit years (`12/31/20`), a date with a time after it
+(`12/31/2020 14:30`), `2020/12/31`, 12-hour times and coordinates in degrees and minutes.
+
 ## 0.4.0 (2026-12-25)
 
 Fewer wrong matches and fewer missed columns. No type was added, removed or renamed, but
