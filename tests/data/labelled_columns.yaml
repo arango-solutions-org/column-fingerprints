@@ -59,6 +59,18 @@
 - {column: invoice_date, expect: null, values: ["31/12/2020", "12/31/2020", "25/11/2020", "11/25/2020"]}
 - {column: invoice_date, expect: null, values: ["02/30/2020", "13/13/2020", "00/10/2020"]}
 - {column: d, expect: null, values: ["4.7.3056", "4.7.3190", "4.8.3752.0"]}
+- {column: invoice_date, expect: null, values: ["01/02/20", "03/04/20", "05/06/20"]}
+- {column: datum, expect: null, values: ["16/08/14", "16/08/15", "16/09/28", "16/10/30"]}
+- {column: datum, expect: null, values: ["16/08/14 09:30", "16/08/15 10:00", "16/09/28 11:15"]}
+- {column: part_no, expect: null, values: ["12-31-20", "11-25-21", "10-30-22"]}
+- {column: update_version, expect: null, values: ["31.12.20", "25.11.21", "30.10.22", "05.01.22"]}
+- {column: ordered_at, expect: null, values: ["01/02/2020 10:00", "03/04/2020 11:00"]}
+- {column: ordered_at, expect: null, values: ["12/31/2020 25:00", "12/30/2020 14:61"]}
+- {column: ordered_at, expect: null, values: ["12/31/2020 14:30 PM", "12/30/2020 0:15 AM"]}
+- {column: log_date, expect: null, values: ["2020/13/01", "2020/02/30", "2020/00/10"]}
+- {column: start_version, expect: null, values: ["12-31-20", "11-25-21", "10-30-22"]}
+- {column: ordered_at, expect: null, values: ["01/02/20 10:00", "03/04/20 11:00"]}
+- {column: ratio, expect: null, values: ["1/2/3", "4/5/6", "7/8/9"]}
 
 # --- Real types --------------------------------------------------------------
 - {column: State, table: schools, like: california_schools, expect: us_state_code,
@@ -129,3 +141,21 @@
 - {column: released, expect: dmy_date, values: ["5.3.2020", "15.4.2020", "20.11.2021"]}
 - {column: datum, expect: dmy_date, values: ["01.02.2020", "03.04.2020", "05.06.2020"]}
 - {column: build, expect: semver, values: ["5.3.2020", "15.4.2020", "20.11.2021"]}
+- {column: OPENDATE, expect: mdy_short_date, values: ["7/1/62", "8/1/64", "10/31/67"]}
+- {column: c1, expect: mdy_short_date, values: ["1/11/99", "1/13/99", "12/31/00"]}
+- {column: start_date, expect: mdy_short_date, values: ["12-31-20", "11-25-21", "01-02-22"]}
+- {column: Date, table: matches, expect: dmy_short_date, values: ["16/08/14", "17/08/14", "05/09/14"]}
+- {column: birth_date, expect: dmy_short_date, values: ["16/08/54", "03/02/61", "16/11/78"]}
+- {column: release_date, expect: dmy_short_date, values: ["5.3.20", "15.4.20", "20.11.21"]}
+- {column: release, expect: semver, values: ["5.3.20", "15.4.20", "20.11.21"]}
+- {column: date, expect: ymd_date, values: ["2018/10/15", "2018/10/12", "2018/9/3"]}
+- {column: c1, expect: ymd_timestamp, values: ["2015/01/01 01:00:00", "2015/01/01 04:00:00"]}
+- {column: date_time, expect: mdy_timestamp, values: ["10/10/1949 20:30", "10/31/1955 17:00"]}
+- {column: created, expect: mdy_timestamp, values: ["1/5/2020 12:00:00 AM", "1/25/2020 2:30:00 PM"]}
+- {column: seen, expect: mdy_timestamp, values: ["12/31/2020, 2:30 PM", "1/2/2021, 11:05 AM"]}
+- {column: erstellt, expect: dmy_timestamp, values: ["31.12.2020 14:30", "01.02.2021 08:15:10"]}
+- {column: InvoiceDate, expect: mdy_short_timestamp, values: ["12/1/10 8:26", "12/31/10 14:05"]}
+- {column: aangemaakt, expect: dmy_short_timestamp, values: ["31-12-20 14:30", "28-12-20 08:15", "02-01-21 09:00"]}
+- {column: Time, expect: iso_timestamp, values: ["2001-06-11 11:00", "2001-06-11 11:10"]}
+# Without a name that suggests a date, short dotted values stay versions.
+- {column: section, expect: semver, values: ["31.12.20", "25.11.20", "30.10.20"]}

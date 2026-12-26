@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 (2026-12-26)
+
+Eight more date formats: 60 types in all.
+
+- `mdy_short_date` (`12/31/20`) and `dmy_short_date` (`31/12/20`, `31.12.20`), for
+  two-digit years. `16/08/14` may also have its year first, so a day-first column that
+  could be read that way gets no type.
+- `ymd_date` (`2020/12/31`).
+- `mdy_timestamp`, `dmy_timestamp`, `ymd_timestamp`, and `mdy_short_timestamp` and
+  `dmy_short_timestamp` for two-digit years: a date and a time, on a 24-hour clock or
+  with AM or PM.
+
+Changed:
+
+- `iso_timestamp` no longer needs seconds: `2020-01-01 14:30` matches. Its `regex`
+  changed to say so.
+
+Not covered: dates with the month's name (`26-Oct-12`, `Jan 1 2000`), dates without
+separators (`20201231`), 12-hour times on their own, and coordinates in degrees and
+minutes.
+
 ## 0.5.0 (2026-12-25)
 
 Six new types: 52 in all.

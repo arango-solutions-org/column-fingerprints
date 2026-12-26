@@ -2,7 +2,7 @@
 
 Recognise standard identifiers, codes and formats from a sample of a column's values: an
 IBAN, an ISIN, a vehicle identification number, an ISO country code, a UUID, an ISO 8601
-date, and 46 more. Where a standard has a check digit, the check digit is verified, so a
+date, and 54 more. Where a standard has a check digit, the check digit is verified, so a
 column of random 12-character strings is not called an ISIN.
 
 It works on plain strings, so it serves any source: a SQL table, a CSV file, or a field
@@ -101,8 +101,13 @@ some stored values do not fit the rule's `regex`.
 
 - **Dates** written `12/31/2020` or `31/12/2020` match only when the values show which
   part is the month. If every value fits both orders (`03/04/2020`), or the two orders
-  are mixed, no type is returned. Dots (`31.12.2020`) are always read day first. The year
-  must have four digits, and a date followed by a time does not match.
+  are mixed, no type is returned. Dots (`31.12.2020`) are always read day first.
+  `2020/12/31` needs no such check.
+- **Two-digit years** (`12/31/20`) are types of their own, since the century is a guess.
+  `16/08/14` could also be 14 August 2016, so a day-first column needs a last part no day
+  can have (`00` or above 31), or more different days than years. Without a column name
+  that suggests a date, only slashes count.
+- **Dates with a time** (`12/31/2020 14:30`, `12/31/2020 2:30 PM`) follow the same rules.
 - **Times** are 24-hour (`09:41`, `09:41:00`). Without a column name that suggests a
   time, the seconds must be there. A name that suggests a length (`duration`,
   `run_time`), or a column where every value starts with `00:`, does not match.
@@ -142,6 +147,14 @@ Each type sits in one of three tiers:
 | ISO 8601 Date | ISO 8601 YYYY-MM-DD | checksum | none |
 | Date (MM/DD/YYYY) | US month-day-year | checksum | none |
 | Date (DD/MM/YYYY) | Day-month-year | checksum | none |
+| Date (MM/DD/YY) | US month-day-year, two-digit year | checksum | none |
+| Date (DD/MM/YY) | Day-month-year, two-digit year | checksum | none |
+| Date (YYYY/MM/DD) | Year-month-day with slashes | checksum | none |
+| Timestamp (MM/DD/YYYY hh:mm) | US month-day-year and time | checksum | none |
+| Timestamp (DD/MM/YYYY hh:mm) | Day-month-year and time | checksum | none |
+| Timestamp (MM/DD/YY hh:mm) | US month-day-year, two-digit year, and time | checksum | none |
+| Timestamp (DD/MM/YY hh:mm) | Day-month-year, two-digit year, and time | checksum | none |
+| Timestamp (YYYY/MM/DD hh:mm) | Year-month-day with slashes and time | checksum | none |
 | Time of Day | ISO 8601 hh:mm[:ss] | checksum | none |
 | IANA Time Zone | IANA tzdb | checksum | none |
 | BCP 47 Locale Tag | BCP 47 | checksum | none |

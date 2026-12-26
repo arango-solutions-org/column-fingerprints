@@ -496,6 +496,73 @@ class TestDatesTimesYearsAndPositions:
         assert not any(spec.validator(v) for v in bad)
 
 
+class TestShortYearsAndTimesAfterDates:
+    @pytest.mark.parametrize(
+        ("values", "expected"),
+        [
+            # A last part no day can have says the year is last.
+            (["16/08/32", "16/09/33"], "dmy_short_date"),
+            (["16/08/00", "16/09/00"], "dmy_short_date"),
+            # More days than years: a season of matches.
+            (["16/08/14", "17/08/14", "23/08/14"], "dmy_short_date"),
+            # More "years" than "days": these read as 2016-08-14, 2016-08-15...
+            (["16/08/14", "16/08/15", "17/08/23"], None),
+        ],
+    )
+    def test_a_year_that_could_come_first(self, values, expected):
+        match = cf.fingerprint_column("date", values)
+        assert (match.spec_id if match else None) == expected
+
+    @pytest.mark.parametrize(
+        "time",
+        ["14:30", "4:30", "14:30:05", "14:30:05.123", "2:30 PM", "02:30PM", "12:00:00 am"],
+    )
+    def test_times_after_a_date(self, time):
+        for spec_id, day in (
+            ("mdy_timestamp", "12/31/2020"),
+            ("mdy_short_timestamp", "12/31/20"),
+            ("dmy_timestamp", "31.12.2020"),
+            ("dmy_short_timestamp", "31.12.20"),
+            ("ymd_timestamp", "2020/12/31"),
+        ):
+            assert cf._SPECS_BY_ID[spec_id].validator(f"{day} {time}"), spec_id
+            assert cf._SPECS_BY_ID[spec_id].validator(f"{day}, {time}"), spec_id
+
+    @pytest.mark.parametrize("time", ["24:00", "14:60", "13:00 PM", "0:15 AM", "14", "14:30 Z"])
+    def test_what_is_not_a_time_after_a_date(self, time):
+        assert not cf._SPECS_BY_ID["mdy_timestamp"].validator(f"12/31/2020 {time}")
+
+    def test_the_regex_and_the_check_agree_on_the_shape(self):
+        # Whatever the check accepts, the regex a caller restates must accept.
+        shapes = [
+            f"{a}{sep}{b}{sep}{c}{time}"
+            for sep in "/-."
+            for a, b, c in (
+                ("1", "2", "20"),
+                ("01", "02", "2020"),
+                ("12", "31", "1999"),
+                ("31", "12", "99"),
+                ("2020", "1", "31"),
+            )
+            for time in ("", " 9:05", " 09:05:59", ", 9:05 PM", " 23:05:01.5")
+        ]
+        ids = [s.spec_id for s in cf.UNIVERSAL_SPECS if s.spec_id[:4] in ("mdy_", "dmy_", "ymd_")]
+        assert len(ids) == 10
+        for spec_id in ids:
+            spec = cf._SPECS_BY_ID[spec_id]
+            check = cf.CUSTOM_VALIDATORS[spec_id]
+            accepted = [v for v in shapes if check(v)]
+            assert accepted
+            assert all(spec.validator(v) for v in accepted), spec_id
+
+    def test_an_iso_timestamp_may_leave_out_the_seconds(self):
+        check = cf._SPECS_BY_ID["iso_timestamp"].validator
+        assert all(check(v) for v in ("2020-01-01 14:30", "2020-01-01T14:30Z"))
+        assert not any(
+            check(v) for v in ("2020-01-01 14", "2020-01-01 25:00", "2020-01-01 14:30.5")
+        )
+
+
 class TestYamlRegistryLoader:
     def test_registry_loads_and_has_unique_ids(self):
         specs = cf.load_fingerprint_specs()

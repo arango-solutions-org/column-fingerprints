@@ -25,7 +25,7 @@ short code lists:
   ISO 7064 Mod 11-2, ISO 6166 ISIN, ISO 3779 VIN, ISO 6346 container, CAS
   Mod-10) or strict RFC/ISO syntax (UUID, ULID, Email, URL, IPv4/IPv6, MAC,
   ISO 8601, IANA TZ, SemVer, Hex color, BCP 47, CA/UK postal). Dates written
-  ``MM/DD/YYYY`` or ``DD/MM/YYYY`` are here too, but only when some value shows
+  with the month or the day first are here too, but only when some value shows
   which of the two orders the column uses.
 * ``dictionary`` (Tier B): small closed standards (ISO 3166-1 alpha-2/alpha-3,
   ISO 4217 currency, USPS states, Canadian provinces, ISO 639-1 language).
@@ -262,12 +262,20 @@ _PHONE_AREA_CODE_RE = re.compile(r"\([0-9]{1,5}\)")
 _PHONE_NANP_RE = re.compile(r"^(?:1[ -])?[2-9][0-9]{2}[ .-][2-9][0-9]{2}[ .-][0-9]{4}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ISO_TS_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$"
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?$"
 )
 _CLOCK_TIME_RE = re.compile(
     r"^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:?[0-9]{2})?$"
 )
 _NUMERIC_DATE_RE = re.compile(r"^([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})$")
+_SHORT_DATE_RE = re.compile(r"^([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{2})$")
+_YEAR_FIRST_DATE_RE = re.compile(r"^([0-9]{4})/([0-9]{1,2})/([0-9]{1,2})$")
+# A 24-hour or an AM/PM time after a date, as spreadsheets and JavaScript write it.
+_TIME_AFTER_DATE_RE = re.compile(
+    r"^([^ ,]+),? (?:"
+    r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
+    r"|(?:0?[1-9]|1[0-2]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)? ?[AaPp][Mm])$"
+)
 _FRACTION_RE = re.compile(r"\.[0-9]*[1-9]")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _US_ZIP_PLUS4_RE = re.compile(r"^\d{5}-\d{4}$")
@@ -557,21 +565,31 @@ def is_clock_time(v: str) -> bool:
     return bool(_CLOCK_TIME_RE.match(v))
 
 
-def _is_numeric_date(v: str, *, month_first: bool) -> bool:
-    m = _NUMERIC_DATE_RE.match(v)
-    if not m or (month_first and m.group(2) == "."):
-        return False
-    first, second, year = int(m.group(1)), int(m.group(3)), int(m.group(4))
+def _is_calendar_date(year: int, month: int, day: int) -> bool:
     # 1753 is SQL Server's earliest date and 9999 the usual "no end date". Outside
     # that, a dotted value is more likely a version number (``4.7.3056``).
     if not (1700 <= year <= 2099 or year == 9999):
         return False
-    month, day = (first, second) if month_first else (second, first)
     try:
         date(year, month, day)
         return True
     except ValueError:
         return False
+
+
+def _is_numeric_date(v: str, *, month_first: bool, short_year: bool = False) -> bool:
+    m = (_SHORT_DATE_RE if short_year else _NUMERIC_DATE_RE).match(v)
+    if not m or (month_first and m.group(2) == "."):
+        return False
+    first, second, year = int(m.group(1)), int(m.group(3)), int(m.group(4))
+    month, day = (first, second) if month_first else (second, first)
+    return _is_calendar_date(2000 + year if short_year else year, month, day)
+
+
+def _date_before_time(v: str) -> str | None:
+    """The date in ``12/31/2020 2:30 PM``, or ``None`` if no time follows one."""
+    m = _TIME_AFTER_DATE_RE.match(v)
+    return m.group(1) if m else None
 
 
 def is_mdy_date(v: str) -> bool:
@@ -582,6 +600,52 @@ def is_mdy_date(v: str) -> bool:
 def is_dmy_date(v: str) -> bool:
     """A real date written day first: ``31/12/2020``, ``31-12-2020`` or ``31.12.2020``."""
     return _is_numeric_date(v, month_first=False)
+
+
+def is_mdy_short_date(v: str) -> bool:
+    """A month-first date with a two-digit year: ``12/31/20`` or ``12-31-20``."""
+    return _is_numeric_date(v, month_first=True, short_year=True)
+
+
+def is_dmy_short_date(v: str) -> bool:
+    """A day-first date with a two-digit year: ``31/12/20``, ``31-12-20`` or ``31.12.20``."""
+    return _is_numeric_date(v, month_first=False, short_year=True)
+
+
+def is_ymd_date(v: str) -> bool:
+    """A real date written ``2020/12/31``. With hyphens it is an ISO 8601 date."""
+    m = _YEAR_FIRST_DATE_RE.match(v)
+    return m is not None and _is_calendar_date(*(int(part) for part in m.groups()))
+
+
+def is_mdy_timestamp(v: str) -> bool:
+    """A month-first date and a time: ``12/31/2020 14:30`` or ``12/31/2020 2:30 PM``."""
+    day = _date_before_time(v)
+    return day is not None and is_mdy_date(day)
+
+
+def is_dmy_timestamp(v: str) -> bool:
+    """A day-first date and a time: ``31/12/2020 14:30`` or ``31.12.2020 14:30``."""
+    day = _date_before_time(v)
+    return day is not None and is_dmy_date(day)
+
+
+def is_mdy_short_timestamp(v: str) -> bool:
+    """A month-first date with a two-digit year, and a time: ``12/31/20 14:30``."""
+    day = _date_before_time(v)
+    return day is not None and is_mdy_short_date(day)
+
+
+def is_dmy_short_timestamp(v: str) -> bool:
+    """A day-first date with a two-digit year, and a time: ``31/12/20 14:30``."""
+    day = _date_before_time(v)
+    return day is not None and is_dmy_short_date(day)
+
+
+def is_ymd_timestamp(v: str) -> bool:
+    """A date written ``2020/12/31`` and a time."""
+    day = _date_before_time(v)
+    return day is not None and is_ymd_date(day)
 
 
 def is_sha256(v: str) -> bool:
@@ -655,12 +719,38 @@ def _date_order_shown(
     return ours > 0 and theirs * 20 <= ours + theirs
 
 
+def _without_times(values: list[str]) -> list[str]:
+    return [_date_before_time(v) or v for v in values]
+
+
 def _month_comes_first(values: list[str]) -> bool:
+    values = _without_times(values)
     return _date_order_shown(values, is_mdy_date, is_dmy_date)
 
 
 def _day_comes_first(values: list[str]) -> bool:
+    values = _without_times(values)
     return _date_order_shown(values, is_dmy_date, is_mdy_date)
+
+
+def _month_comes_first_short(values: list[str]) -> bool:
+    values = _without_times(values)
+    return _date_order_shown(values, is_mdy_short_date, is_dmy_short_date)
+
+
+def _day_comes_first_short(values: list[str]) -> bool:
+    """Day before month, and a year that is last rather than first.
+
+    ``16/08/14`` is also 14 August 2016. A last part no day can have (``00``, or
+    above 31) settles it; otherwise the days must take more values than the years.
+    """
+    values = _without_times(values)
+    if not _date_order_shown(values, is_dmy_short_date, is_mdy_short_date):
+        return False
+    parts = [m.group(1, 4) for v in values if (m := _SHORT_DATE_RE.match(v))]
+    if any(not 1 <= int(last) <= 31 for _, last in parts):
+        return True
+    return len({int(first) for first, _ in parts}) > len({last for _, last in parts})
 
 
 def _not_all_in_the_first_hour(values: list[str]) -> bool:
@@ -681,6 +771,8 @@ def _often_fractional(values: list[str]) -> bool:
 COLUMN_CHECK_HOOKS: dict[str, Callable[[list[str]], bool]] = {
     "month_comes_first": _month_comes_first,
     "day_comes_first": _day_comes_first,
+    "month_comes_first_short": _month_comes_first_short,
+    "day_comes_first_short": _day_comes_first_short,
     "not_all_in_the_first_hour": _not_all_in_the_first_hour,
     "often_fractional": _often_fractional,
 }
@@ -713,6 +805,17 @@ CUSTOM_VALIDATORS: dict[str, Callable[[str], bool]] = {
     "clock_time": is_clock_time,
     "mdy_date": is_mdy_date,
     "dmy_date": is_dmy_date,
+    "mdy_short_date": is_mdy_short_date,
+    "dmy_short_date": is_dmy_short_date,
+    # Without a header, 5.3.20 is a version and 12-31-20 a part number.
+    "mdy_short_date_slashes": lambda v: "/" in v and is_mdy_short_date(v),
+    "dmy_short_date_slashes": lambda v: "/" in v and is_dmy_short_date(v),
+    "ymd_date": is_ymd_date,
+    "mdy_timestamp": is_mdy_timestamp,
+    "dmy_timestamp": is_dmy_timestamp,
+    "mdy_short_timestamp": is_mdy_short_timestamp,
+    "dmy_short_timestamp": is_dmy_short_timestamp,
+    "ymd_timestamp": is_ymd_timestamp,
     "iana_timezone": is_iana_timezone,
     "bcp47_locale": is_bcp47_locale,
     "sha256": is_sha256,
