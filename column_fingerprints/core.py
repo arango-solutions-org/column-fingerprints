@@ -25,8 +25,8 @@ short code lists:
   ISO 7064 Mod 11-2, ISO 6166 ISIN, ISO 3779 VIN, ISO 6346 container, CAS
   Mod-10) or strict RFC/ISO syntax (UUID, ULID, Email, URL, IPv4/IPv6, MAC,
   ISO 8601, IANA TZ, SemVer, Hex color, BCP 47, CA/UK postal). Dates written
-  with the month or the day first are here too, but only when some value shows
-  which of the two orders the column uses.
+  in digits with the month or the day first are here too, but only when some value
+  shows which of the two orders the column uses. A month's name settles that.
 * ``dictionary`` (Tier B): small closed standards (ISO 3166-1 alpha-2/alpha-3,
   ISO 4217 currency, USPS states, Canadian provinces, ISO 639-1 language).
   Requires >=95% match *and* at least ``min_distinct`` distinct codes that are
@@ -276,6 +276,19 @@ _TIME_AFTER_DATE_RE = re.compile(
     r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
     r"|(?:0?[1-9]|1[0-2]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)? ?[AaPp][Mm])$"
 )
+# The date in a value whose regex has matched, in upper case: ``28-MAY-15``,
+# ``AUG 14TH, 2020``, or ``JAN 01 00:00:00 EST 2013`` as Unix writes it.
+_MONTHS = "JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC"
+_DAY_THEN_MONTH_RE = re.compile(
+    rf"([0-9]{{1,2}})(?:ST|ND|RD|TH)?[ /-]?({_MONTHS})[A-Z]*\.?,?[ /-]?"
+    r"([0-9]{4}|[0-9]{2})(?![0-9])"
+)
+_MONTH_THEN_DAY_RE = re.compile(
+    rf"({_MONTHS})[A-Z]*\.? +([0-9]{{1,2}})(?:ST|ND|RD|TH)?,? ?"
+    r"(?:[0-9]{2}:[0-9]{2}:[0-9]{2} (?:[^ ]+ )?)?([0-9]{4})(?![0-9])"
+)
+_WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+_WEEKDAY_RE = re.compile(rf"^({'|'.join(_WEEKDAYS)})")
 _FRACTION_RE = re.compile(r"\.[0-9]*[1-9]")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _US_ZIP_PLUS4_RE = re.compile(r"^\d{5}-\d{4}$")
@@ -648,6 +661,24 @@ def is_ymd_timestamp(v: str) -> bool:
     return day is not None and is_ymd_date(day)
 
 
+def is_text_date(v: str) -> bool:
+    """A real date with an English month name, in upper case, whatever follows it.
+
+    A weekday, if there is one, must be the date's own.
+    """
+    if m := _DAY_THEN_MONTH_RE.search(v):
+        day, month_name, year = m.groups()
+    elif m := _MONTH_THEN_DAY_RE.search(v):
+        month_name, day, year = m.groups()
+    else:
+        return False
+    y, month = int(year), _MONTHS.split("|").index(month_name) + 1
+    if not _is_calendar_date(2000 + y if len(year) == 2 else y, month, int(day)):
+        return False
+    weekday = _WEEKDAY_RE.match(v)
+    return weekday is None or weekday.group(1) == _WEEKDAYS[date(y, month, int(day)).weekday()]
+
+
 def is_sha256(v: str) -> bool:
     return bool(_SHA256_RE.match(v)) and any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
 
@@ -816,6 +847,7 @@ CUSTOM_VALIDATORS: dict[str, Callable[[str], bool]] = {
     "mdy_short_timestamp": is_mdy_short_timestamp,
     "dmy_short_timestamp": is_dmy_short_timestamp,
     "ymd_timestamp": is_ymd_timestamp,
+    "text_date": is_text_date,
     "iana_timezone": is_iana_timezone,
     "bcp47_locale": is_bcp47_locale,
     "sha256": is_sha256,

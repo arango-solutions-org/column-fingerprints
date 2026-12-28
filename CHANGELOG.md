@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.0 (2026-12-28)
+
+Eight types for dates with an English month name: 68 types in all. The name settles
+the order of day and month, so none of them needs to compare the column's values.
+
+- `mdy_text_date` (`August 14, 2020`, `Aug 14 2020`, `Fri Aug 14 2020`) and
+  `dmy_text_date` (`14 August 2020`, `14-Aug-2020`, `14AUG2020`).
+- `dmy_short_text_date` (`14-Aug-20`), for two-digit years.
+- `mdy_text_timestamp`, `dmy_text_timestamp` and `dmy_short_text_timestamp`: the same,
+  followed by a time.
+- `rfc5322_timestamp` (`Fri, 14 Aug 2020 14:30:00 GMT`), as email and HTTP headers write
+  it, and `ctime_timestamp` (`Fri Aug 14 14:30:00 2020`), as C and Unix do.
+
+The date must exist, and a weekday must be the date's own. Their `preprocess` upper-cases
+the value and their `regex` expects upper case.
+
+Not covered: month names in other languages, a month and year alone (`May 2020`), dates
+without separators (`20201231`), 12-hour times on their own, and coordinates in degrees
+and minutes.
+
 ## 0.6.0 (2026-12-26)
 
 Eight more date formats: 60 types in all.

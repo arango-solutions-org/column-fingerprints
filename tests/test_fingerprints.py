@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from column_fingerprints import core as cf
@@ -546,7 +548,11 @@ class TestShortYearsAndTimesAfterDates:
             )
             for time in ("", " 9:05", " 09:05:59", ", 9:05 PM", " 23:05:01.5")
         ]
-        ids = [s.spec_id for s in cf.UNIVERSAL_SPECS if s.spec_id[:4] in ("mdy_", "dmy_", "ymd_")]
+        ids = [
+            s.spec_id
+            for s in cf.UNIVERSAL_SPECS
+            if s.spec_id[:4] in ("mdy_", "dmy_", "ymd_") and "_text_" not in s.spec_id
+        ]
         assert len(ids) == 10
         for spec_id in ids:
             spec = cf._SPECS_BY_ID[spec_id]
@@ -561,6 +567,128 @@ class TestShortYearsAndTimesAfterDates:
         assert not any(
             check(v) for v in ("2020-01-01 14", "2020-01-01 25:00", "2020-01-01 14:30.5")
         )
+
+
+_MONTH_NAMES = {
+    "Jan": "January", "Feb": "February", "Mar": "March", "Apr": "April", "May": "May",
+    "Jun": "June", "Jul": "July", "Aug": "August", "Sep": "September", "Oct": "October",
+    "Nov": "November", "Dec": "December",
+}  # fmt: skip
+
+
+class TestDatesWithMonthNames:
+    @pytest.mark.parametrize(
+        ("spec_id", "values"),
+        [
+            (
+                "mdy_text_date",
+                [
+                    "August 14, 2020",
+                    "Aug 14 2020",
+                    "AUG. 14, 2020",
+                    "Sept 3rd, 2020",
+                    "Aug 14,2020",
+                    "Fri Aug 14 2020",
+                    "Friday, August 14, 2020",
+                ],
+            ),
+            (
+                "dmy_text_date",
+                [
+                    "14 August 2020",
+                    "14-Aug-2020",
+                    "14/AUG/2020",
+                    "14AUG2020",
+                    "1st May, 2020",
+                    "Fri 14 Aug 2020",
+                    "Friday, 14 August 2020",
+                ],
+            ),
+            ("dmy_short_text_date", ["28-May-15", "1-JAN-99", "28 May 15", "29-Feb-00"]),
+            (
+                "rfc5322_timestamp",
+                [
+                    "Tue, 01 Jan 2013 00:00:00 GMT",
+                    "1 Jan 2013 09:05 +0100",
+                    "Tue, 1 Jan 2013 00:00:00 -0800 (PST)",
+                ],
+            ),
+            (
+                "ctime_timestamp",
+                [
+                    "Tue Jan  1 00:00:00 2013",
+                    "Tue Jan 01 00:00:00 EST 2013",
+                    "Wed Oct 10 20:19:24 +0000 2018",
+                ],
+            ),
+            (
+                "mdy_text_timestamp",
+                [
+                    "August 14, 2020 14:30",
+                    "Aug 14, 2020, 2:30:05 PM",
+                    "August 14, 2020 at 2:30 pm",
+                    "Aug 14, 2020 2:30 PM EST",
+                    "Fri Aug 14 2020 14:30:00 GMT+0200 (Central European Summer Time)",
+                ],
+            ),
+            (
+                "dmy_text_timestamp",
+                ["14 Aug 2020 14:30", "14-AUG-2020 14:30:05", "14 Aug 2020 2:30 PM"],
+            ),
+            ("dmy_short_text_timestamp", ["28-May-15 14:30", "28-MAY-15 2:30:00 PM"]),
+        ],
+    )
+    def test_each_way_of_writing_one_needs_no_column_name(self, spec_id, values):
+        for value in values:
+            match = cf.fingerprint_column("c1", [value] * 3)
+            assert match is not None, value
+            assert match.spec_id == spec_id, value
+
+    @pytest.mark.parametrize(
+        ("spec_id", "layout"),
+        [
+            ("mdy_text_date", "{month} {day}, 2021"),
+            ("dmy_text_date", "{day} {month} 2021"),
+            ("dmy_short_text_date", "{day}-{month}-21"),
+            ("rfc5322_timestamp", "{day} {month} 2021 10:00:00 GMT"),
+            ("ctime_timestamp", "{weekday} {month} {day} 10:00:00 2021"),
+            ("mdy_text_timestamp", "{month} {day}, 2021 10:00"),
+            ("dmy_text_timestamp", "{day} {month} 2021 10:00"),
+            ("dmy_short_text_timestamp", "{day}-{month}-21 10:00"),
+        ],
+    )
+    def test_every_day_of_a_year_and_no_other(self, spec_id, layout):
+        fits = cf._SPECS_BY_ID[spec_id].validator
+        for number, (short, long) in enumerate(_MONTH_NAMES.items(), 1):
+            names = (
+                {short} if spec_id in ("rfc5322_timestamp", "ctime_timestamp") else {short, long}
+            )
+            for day in range(1, 32):
+                try:
+                    weekday = date(2021, number, day).strftime("%a")
+                except ValueError:
+                    weekday = None
+                for month in names:
+                    value = layout.format(month=month, day=day, weekday=weekday or "Mon")
+                    assert fits(value) is (weekday is not None), value
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            # A weekday the date does not have, and years no column of dates has.
+            *("Thu Aug 14 2020", "Thursday, 14 August 2020", "Aug 14, 1066", "14 Aug 3020"),
+            *("Thu, 01 Jan 2013 00:00:00 GMT", "Wed Jan 01 00:00:00 EST 2013"),
+            # Part of a date, or more than one.
+            *("May 2020", "Mar-64", "1939, May", "28-May", "May 28", "1 to 2 May 2020"),
+            # Layouts that no rule covers.
+            *("May 1 15", "15 May 1", "2015-May-28"),
+            # Names that only start like a month.
+            *("Mayor 1 2020", "Marchand 3, 2020", "Augusta 14, 2020", "7 Deck 2020"),
+            *("Aug 14, 2020 13:30 PM", "Aug 14, 2020 24:00", "14 Aug 2020 at noon"),
+        ],
+    )
+    def test_what_is_not_a_date_with_a_month_name(self, value):
+        assert cf.fingerprint_column("date", [value] * 3) is None
 
 
 class TestYamlRegistryLoader:

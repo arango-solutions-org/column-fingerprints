@@ -315,6 +315,88 @@ fingerprints:
     validator: "func:ymd_timestamp"
     header_priors: [timestamp, datetime, date, created, updated, at, time, start, end]
 
+  # An English month name settles the order. Upper case, so any case matches.
+  - id: mdy_text_date
+    label: "Date (Month DD, YYYY)"
+    standard: "US month-day-year, month name"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^((MON|TUES?|WED(NES)?|THU(RS?)?|FRI|SAT(UR)?|SUN)(DAY)?,? )?(JAN(UARY)?|FEB(RUARY)?|MAR(CH)?|APR(IL)?|MAY|JUNE?|JULY?|AUG(UST)?|SEP(T(EMBER)?)?|OCT(OBER)?|NOV(EMBER)?|DEC(EMBER)?)\\.? (0?[1-9]|[12][0-9]|3[01])(ST|ND|RD|TH)?(, ?| )((1[7-9]|20)[0-9]{2}|9999)$"
+    validator: "func:text_date"
+    header_priors: [date, day, dob, birth, start, end]
+
+  - id: dmy_text_date
+    label: "Date (DD Month YYYY)"
+    standard: "Day-month-year, month name"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^((MON|TUES?|WED(NES)?|THU(RS?)?|FRI|SAT(UR)?|SUN)(DAY)?,? )?(0?[1-9]|[12][0-9]|3[01])(ST|ND|RD|TH)?[ /-]?(JAN(UARY)?|FEB(RUARY)?|MAR(CH)?|APR(IL)?|MAY|JUNE?|JULY?|AUG(UST)?|SEP(T(EMBER)?)?|OCT(OBER)?|NOV(EMBER)?|DEC(EMBER)?)\\.?,?[ /-]?((1[7-9]|20)[0-9]{2}|9999)$"
+    validator: "func:text_date"
+    header_priors: [date, day, dob, birth, start, end]
+
+  - id: dmy_short_text_date
+    label: "Date (DD-Mon-YY)"
+    standard: "Day-month-year, month name and two-digit year"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^(0?[1-9]|[12][0-9]|3[01])[ /-](JAN(UARY)?|FEB(RUARY)?|MAR(CH)?|APR(IL)?|MAY|JUNE?|JULY?|AUG(UST)?|SEP(T(EMBER)?)?|OCT(OBER)?|NOV(EMBER)?|DEC(EMBER)?)[ /-][0-9]{2}$"
+    validator: "func:text_date"
+    header_priors: [date, day, dob, birth, start, end]
+
+  - id: rfc5322_timestamp
+    label: "Timestamp (email and HTTP)"
+    standard: "RFC 5322 date-time"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^((MON|TUE|WED|THU|FRI|SAT|SUN), )?(0?[1-9]|[12][0-9]|3[01]) (JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC) ((1[7-9]|20)[0-9]{2}|9999) ([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])? ([+-][0-9]{4}|GMT|UTC?|[ECMP][SD]T|Z)( \\([A-Z]+\\))?$"
+    validator: "func:text_date"
+    header_priors: [timestamp, datetime, date, created, updated, at, time, start, end]
+
+  - id: ctime_timestamp
+    label: "Timestamp (Unix date)"
+    standard: "C asctime and Unix date"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^(MON|TUE|WED|THU|FRI|SAT|SUN) (JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC) ( ?[1-9]|0[1-9]|[12][0-9]|3[01]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] (([A-Z]{3,5}|[+-][0-9]{4}) )?((1[7-9]|20)[0-9]{2}|9999)$"
+    validator: "func:text_date"
+    header_priors: [timestamp, datetime, date, created, updated, at, time, start, end]
+
+  # After rfc5322_timestamp, which some of these fit and which says more.
+  - id: mdy_text_timestamp
+    label: "Timestamp (Month DD, YYYY hh:mm)"
+    standard: "US month-day-year, month name, and time"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^((MON|TUES?|WED(NES)?|THU(RS?)?|FRI|SAT(UR)?|SUN)(DAY)?,? )?(JAN(UARY)?|FEB(RUARY)?|MAR(CH)?|APR(IL)?|MAY|JUNE?|JULY?|AUG(UST)?|SEP(T(EMBER)?)?|OCT(OBER)?|NOV(EMBER)?|DEC(EMBER)?)\\.? (0?[1-9]|[12][0-9]|3[01])(ST|ND|RD|TH)?(, ?| )((1[7-9]|20)[0-9]{2}|9999)(,| AT)? (([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)?|(0?[1-9]|1[0-2]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)? ?[AP]M)( (Z|[A-Z]{3,5}|(GMT|UTC)?[+-][0-9]{2}:?[0-9]{2})( \\([A-Z ]+\\))?)?$"
+    validator: "func:text_date"
+    header_priors: [timestamp, datetime, date, created, updated, at, time, start, end]
+
+  - id: dmy_text_timestamp
+    label: "Timestamp (DD Month YYYY hh:mm)"
+    standard: "Day-month-year, month name, and time"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^((MON|TUES?|WED(NES)?|THU(RS?)?|FRI|SAT(UR)?|SUN)(DAY)?,? )?(0?[1-9]|[12][0-9]|3[01])(ST|ND|RD|TH)?[ /-]?(JAN(UARY)?|FEB(RUARY)?|MAR(CH)?|APR(IL)?|MAY|JUNE?|JULY?|AUG(UST)?|SEP(T(EMBER)?)?|OCT(OBER)?|NOV(EMBER)?|DEC(EMBER)?)\\.?,?[ /-]?((1[7-9]|20)[0-9]{2}|9999)(,| AT)? (([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)?|(0?[1-9]|1[0-2]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)? ?[AP]M)( (Z|[A-Z]{3,5}|(GMT|UTC)?[+-][0-9]{2}:?[0-9]{2})( \\([A-Z ]+\\))?)?$"
+    validator: "func:text_date"
+    header_priors: [timestamp, datetime, date, created, updated, at, time, start, end]
+
+  - id: dmy_short_text_timestamp
+    label: "Timestamp (DD-Mon-YY hh:mm)"
+    standard: "Day-month-year, month name and two-digit year, and time"
+    domain: temporal
+    tier: checksum
+    preprocess: [trim, uppercase]
+    regex: "^(0?[1-9]|[12][0-9]|3[01])[ /-](JAN(UARY)?|FEB(RUARY)?|MAR(CH)?|APR(IL)?|MAY|JUNE?|JULY?|AUG(UST)?|SEP(T(EMBER)?)?|OCT(OBER)?|NOV(EMBER)?|DEC(EMBER)?)[ /-][0-9]{2}(,| AT)? (([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)?|(0?[1-9]|1[0-2]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)? ?[AP]M)$"
+    validator: "func:text_date"
+    header_priors: [timestamp, datetime, date, created, updated, at, time, start, end]
+
   - id: iso_time
     label: "Time of Day"
     standard: "ISO 8601 hh:mm[:ss]"

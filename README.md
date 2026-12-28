@@ -2,7 +2,7 @@
 
 Recognise standard identifiers, codes and formats from a sample of a column's values: an
 IBAN, an ISIN, a vehicle identification number, an ISO country code, a UUID, an ISO 8601
-date, and 54 more. Where a standard has a check digit, the check digit is verified, so a
+date, and 62 more. Where a standard has a check digit, the check digit is verified, so a
 column of random 12-character strings is not called an ISIN.
 
 It works on plain strings, so it serves any source: a SQL table, a CSV file, or a field
@@ -108,6 +108,10 @@ some stored values do not fit the rule's `regex`.
   can have (`00` or above 31), or more different days than years. Without a column name
   that suggests a date, only slashes count.
 - **Dates with a time** (`12/31/2020 14:30`, `12/31/2020 2:30 PM`) follow the same rules.
+- **Month names** (`August 14, 2020`, `14-Aug-2020`, `14-Aug-20`) must be English, whole
+  or shortened, in any case. The name settles the order, so these match without comparing
+  values. The date must exist, and a weekday (`Fri Aug 14 2020`) must be the right one. A
+  month and year alone (`May 2020`) is not a date.
 - **Times** are 24-hour (`09:41`, `09:41:00`). Without a column name that suggests a
   time, the seconds must be there. A name that suggests a length (`duration`,
   `run_time`), or a column where every value starts with `00:`, does not match.
@@ -155,6 +159,14 @@ Each type sits in one of three tiers:
 | Timestamp (MM/DD/YY hh:mm) | US month-day-year, two-digit year, and time | checksum | none |
 | Timestamp (DD/MM/YY hh:mm) | Day-month-year, two-digit year, and time | checksum | none |
 | Timestamp (YYYY/MM/DD hh:mm) | Year-month-day with slashes and time | checksum | none |
+| Date (Month DD, YYYY) | US month-day-year, month name | checksum | none |
+| Date (DD Month YYYY) | Day-month-year, month name | checksum | none |
+| Date (DD-Mon-YY) | Day-month-year, month name and two-digit year | checksum | none |
+| Timestamp (email and HTTP) | RFC 5322 date-time | checksum | none |
+| Timestamp (Unix date) | C asctime and Unix date | checksum | none |
+| Timestamp (Month DD, YYYY hh:mm) | US month-day-year, month name, and time | checksum | none |
+| Timestamp (DD Month YYYY hh:mm) | Day-month-year, month name, and time | checksum | none |
+| Timestamp (DD-Mon-YY hh:mm) | Day-month-year, month name and two-digit year, and time | checksum | none |
 | Time of Day | ISO 8601 hh:mm[:ss] | checksum | none |
 | IANA Time Zone | IANA tzdb | checksum | none |
 | BCP 47 Locale Tag | BCP 47 | checksum | none |

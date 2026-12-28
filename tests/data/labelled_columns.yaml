@@ -159,3 +159,20 @@
 - {column: Time, expect: iso_timestamp, values: ["2001-06-11 11:00", "2001-06-11 11:10"]}
 # Without a name that suggests a date, short dotted values stay versions.
 - {column: section, expect: semver, values: ["31.12.20", "25.11.20", "30.10.20"]}
+
+# --- Dates with a month name -------------------------------------------------
+- {column: date_added, expect: mdy_text_date, values: ["March 3, 2019", "October 21, 2018"]}
+- {column: Date, table: matches, expect: mdy_text_date, values: ["Sat Aug 11 2018", "Sun Aug 12 2018"]}
+- {column: grading_date, expect: mdy_text_date, values: ["April 5th, 2015", "May 31st, 2010", "June 2nd, 2012"]}
+- {column: release_date, expect: mdy_text_date, values: ["Nov 16, 2004", "Mar 1, 2004", "N/A"], repeat: 5}
+- {column: day, expect: dmy_short_text_date, values: ["27-May-15", "28-May-15"]}
+- {column: HIREDATE, expect: dmy_short_text_date, values: ["17-DEC-80", "20-FEB-81", "03-DEC-81"]}
+- {column: createdOn, expect: ctime_timestamp, values: ["Tue Jan 01 00:00:00 EST 2013"], repeat: 5}
+- {column: created_at, expect: ctime_timestamp, values: ["Wed Oct 10 20:19:24 +0000 2018", "Thu Oct 11 08:02:51 +0000 2018"]}
+- {column: last_modified, expect: rfc5322_timestamp, values: ["Fri, 14 Aug 2020 14:30:00 GMT", "Sat, 15 Aug 2020 08:00:00 GMT"]}
+# Many values give only the year, so the column is not one of dates.
+- {column: release_date, expect: null, values: ["26-Oct-12", "13-Jan-17", "2015"], repeat: 5}
+- {column: introduced, expect: null, values: ["Sep-63", "Mar-64", "May-65"]}
+- {column: first_appearance, expect: null, values: ["1939, May", "1986, October"]}
+- {column: birthday, expect: null, values: ["May 28", "June 3"]}
+- {column: name, expect: null, values: ["April", "May", "June", "August"]}
