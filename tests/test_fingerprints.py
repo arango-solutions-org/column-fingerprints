@@ -691,6 +691,95 @@ class TestDatesWithMonthNames:
         assert cf.fingerprint_column("date", [value] * 3) is None
 
 
+class TestDatesWithoutSeparators:
+    def test_every_day_of_a_leap_year_and_no_other(self):
+        for spec_id, suffix in (("compact_date", ""), ("compact_timestamp", "143000")):
+            fits = cf._SPECS_BY_ID[spec_id].validator
+            for month in range(14):
+                for day in range(33):
+                    try:
+                        real = bool(date(2020, month, day))
+                    except ValueError:
+                        real = False
+                    assert fits(f"2020{month:02}{day:02}{suffix}") is real, (month, day)
+
+    @pytest.mark.parametrize("year", ["1699", "2100", "1066", "0000"])
+    def test_a_year_no_column_of_dates_has(self, year):
+        assert cf.fingerprint_column("date", [f"{year}0101"] * 3) is None
+
+    def test_without_a_date_like_name_three_dates_are_needed(self):
+        dates = ["20201231", "20210105", "20210214"]
+        assert cf.fingerprint_column("c1", dates).spec_id == "compact_date"
+        assert cf.fingerprint_column("c1", dates[:2] * 5) is None
+        assert cf.fingerprint_column("load_dt", dates[:1] * 5).spec_id == "compact_date"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            *("20201231T143000", "20201231T1430Z", "20201231T143000.123+0100"),
+            *("20201231T143000-05:00", "20201231T143000+01", "20201231 143000"),
+            *("20201231 14:30", "20201231 14:30:00", "20201231-14:30:00.123"),
+        ],
+    )
+    def test_a_time_that_shows_as_one_needs_no_column_name(self, value):
+        match = cf.fingerprint_column("c1", [value] * 3)
+        if value == "20201231 143000":
+            assert match is None
+            match = cf.fingerprint_column("created", [value] * 3)
+        assert match is not None
+        assert match.spec_id == "compact_timestamp"
+
+    @pytest.mark.parametrize("values", [["20201231143000"] * 3, ["202012311430"] * 3])
+    def test_digits_alone_need_a_name_that_suggests_a_time(self, values):
+        assert cf.fingerprint_column("c1", values) is None
+        assert cf.fingerprint_column("created_at", values).spec_id == "compact_timestamp"
+
+    def test_a_date_and_a_counter_is_not_a_timestamp(self):
+        for one, two in (("0001", "0002"), ("000001", "000002")):
+            values = [f"20201231{one}", f"20201231{two}", f"20210105{one}"]
+            assert cf.fingerprint_column("batch_date", values) is None
+            # Another hour shows that these are times.
+            later = [*values, f"2021010509{one[2:]}"]
+            assert cf.fingerprint_column("batch_date", later).spec_id == "compact_timestamp"
+
+    @pytest.mark.parametrize("clock", ["000000", "000500"])
+    def test_midnight_and_a_nightly_job_are_times(self, clock):
+        values = [f"20201231{clock}", f"20210101{clock}"]
+        assert cf.fingerprint_column("load_ts", values).spec_id == "compact_timestamp"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            *("20200101TEXT", "20201231:junk", "20201231T", "20201231-0001", "20201231-1430"),
+            *("20201231T2500", "20201231T1460", "202012311", "2020123114", "x20201231"),
+        ],
+    )
+    def test_a_date_followed_by_something_else(self, value):
+        for name in ("c1", "date"):
+            assert cf.fingerprint_column(name, [value] * 3) is None
+
+    def test_zeros_are_null_markers_here_and_nowhere_else(self):
+        dates = ["20201231", "20210105", "20210214"]
+        for zero in ("0", "00000000", "0.0"):
+            match = cf.fingerprint_column("order_date", [*dates, *[zero] * 7])
+            assert match is not None, zero
+            assert (match.spec_id, match.placeholder_count) == ("compact_date", 7)
+            assert (match.matched_count, match.sample_count) == (3, 3)
+        for zero in ("0", "00000000000000"):
+            match = cf.fingerprint_column("changed_at", ["20201231143000"] * 2 + [zero] * 7)
+            assert match is not None, zero
+            assert (match.spec_id, match.placeholder_count) == ("compact_timestamp", 7)
+        assert cf.fingerprint_column("order_date", ["00000000"] * 9) is None
+        assert cf.fingerprint_column("year", ["2020", "2021", *["0"] * 7]) is None
+
+    def test_the_check_without_a_header_never_accepts_more(self):
+        for spec in cf.UNIVERSAL_SPECS:
+            if spec.validator_without_header is None or spec.regex is None:
+                continue
+            for value in ("20200101TEXT", "20201231:junk", "31.12.20", "1/2/20", "09:41", "x:"):
+                assert spec.validator(value) or not spec.validator_without_header(value)
+
+
 class TestYamlRegistryLoader:
     def test_registry_loads_and_has_unique_ids(self):
         specs = cf.load_fingerprint_specs()

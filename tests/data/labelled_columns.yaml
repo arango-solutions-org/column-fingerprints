@@ -176,3 +176,22 @@
 - {column: first_appearance, expect: null, values: ["1939, May", "1986, October"]}
 - {column: birthday, expect: null, values: ["May 28", "June 3"]}
 - {column: name, expect: null, values: ["April", "May", "June", "August"]}
+
+# --- Dates without separators ------------------------------------------------
+- {column: date_of_birth, expect: compact_date, values: ["19081209", "19990219", "19600210"]}
+- {column: BEGIN, expect: compact_date, values: ["20110309", "20120713", "20140923"]}
+- {column: SQLDATE, expect: compact_date, values: ["20201231", "20201230"]}
+- {column: AEDAT, expect: compact_date, values: ["00000000", "20201231", "00000000", "20210105", "20210214"]}
+- {column: ship_date_key, expect: compact_date, values: ["0", "20201231", "20210105"]}
+- {column: order_date, expect: compact_date, values: ["20201231.0", "20210105.0", "nan"]}
+- {column: valid_to, expect: compact_date, values: ["20201231", "20210105", "99991231"]}
+- {column: DATEADDED, expect: compact_timestamp, values: ["20201231120000", "20201231121500"]}
+- {column: c1, expect: compact_timestamp, values: ["20201231T143000Z", "20210105T080000Z"]}
+- {column: c1, expect: compact_timestamp, values: ["20201231-14:30:00.123", "20201231-14:30:01.456"]}
+- {column: message_time, expect: compact_timestamp, values: ["20201231143000.000-0500", "20210105080000.000-0500"]}
+- {column: version, expect: null, values: ["20230706"], repeat: 9}
+- {column: account_to, expect: null, values: ["87144583", "20201231", "13943797", "83084338"]}
+- {column: invoice_no, expect: null, values: ["20200001", "20200002", "20200003"]}
+- {column: order_no, expect: null, values: ["202012310001", "202012310002", "202101050001"]}
+- {column: date, expect: null, values: ["31122020", "05012021", "14022021"]}
+- {column: period_date, expect: null, values: ["202012", "202101", "202102"]}

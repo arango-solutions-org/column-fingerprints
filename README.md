@@ -2,7 +2,7 @@
 
 Recognise standard identifiers, codes and formats from a sample of a column's values: an
 IBAN, an ISIN, a vehicle identification number, an ISO country code, a UUID, an ISO 8601
-date, and 62 more. Where a standard has a check digit, the check digit is verified, so a
+date, and 64 more. Where a standard has a check digit, the check digit is verified, so a
 column of random 12-character strings is not called an ISIN.
 
 It works on plain strings, so it serves any source: a SQL table, a CSV file, or a field
@@ -112,6 +112,10 @@ some stored values do not fit the rule's `regex`.
   or shortened, in any case. The name settles the order, so these match without comparing
   values. The date must exist, and a weekday (`Fri Aug 14 2020`) must be the right one. A
   month and year alone (`May 2020`) is not a date.
+- **Dates without separators** (`20201231`) must exist. Without a column name that suggests
+  a date, there must be three different ones. `0` and `00000000` count as null markers. A
+  time may follow (`20201231143000`, `20201231T143000Z`); unless a `T` or a colon marks it,
+  the column name must suggest a time, because `202012310001` is often a date and a counter.
 - **Times** are 24-hour (`09:41`, `09:41:00`). Without a column name that suggests a
   time, the seconds must be there. A name that suggests a length (`duration`,
   `run_time`), or a column where every value starts with `00:`, does not match.
@@ -159,6 +163,8 @@ Each type sits in one of three tiers:
 | Timestamp (MM/DD/YY hh:mm) | US month-day-year, two-digit year, and time | checksum | none |
 | Timestamp (DD/MM/YY hh:mm) | Day-month-year, two-digit year, and time | checksum | none |
 | Timestamp (YYYY/MM/DD hh:mm) | Year-month-day with slashes and time | checksum | none |
+| Date (YYYYMMDD) | ISO 8601 basic format | checksum | none |
+| Timestamp (YYYYMMDDhhmmss) | ISO 8601 basic format, with or without the T | checksum | none |
 | Date (Month DD, YYYY) | US month-day-year, month name | checksum | none |
 | Date (DD Month YYYY) | Day-month-year, month name | checksum | none |
 | Date (DD-Mon-YY) | Day-month-year, month name and two-digit year | checksum | none |

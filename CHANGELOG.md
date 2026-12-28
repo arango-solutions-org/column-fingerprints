@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.0 (2026-12-28)
+
+Two types for dates without separators: 70 types in all.
+
+- `compact_date` (`20201231`). The date must exist, so ordinary 8-digit numbers do not
+  fit: 1 in 600 is a date. Without a column name that suggests a date, the column needs
+  three different dates.
+- `compact_timestamp` (`20201231143000`, `20201231T143000Z`, `20201231 14:30`), with
+  minutes or seconds, a fraction and an offset. Digits alone need a column name that
+  suggests a time, because `202012310001` is usually a date and a counter.
+- `0` and zeros throughout (`00000000`), which SAP and data warehouses store for no date,
+  count as null markers in these two types. A rule can now list its own with
+  `null_values`.
+- `validator_without_header` now applies on top of the rule's `regex`. No existing type
+  changes.
+
+Not covered: `31122020`, two-digit years (`201231`), a year and month (`202012`), and
+hours without minutes.
+
 ## 0.7.0 (2026-12-28)
 
 Eight types for dates with an English month name: 68 types in all. The name settles

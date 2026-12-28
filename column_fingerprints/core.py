@@ -27,6 +27,7 @@ short code lists:
   ISO 8601, IANA TZ, SemVer, Hex color, BCP 47, CA/UK postal). Dates written
   in digits with the month or the day first are here too, but only when some value
   shows which of the two orders the column uses. A month's name settles that.
+  ``20201231`` is one only if nearly every value is a real date.
 * ``dictionary`` (Tier B): small closed standards (ISO 3166-1 alpha-2/alpha-3,
   ISO 4217 currency, USPS states, Canadian provinces, ISO 639-1 language).
   Requires >=95% match *and* at least ``min_distinct`` distinct codes that are
@@ -271,6 +272,8 @@ _NUMERIC_DATE_RE = re.compile(r"^([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})$")
 _SHORT_DATE_RE = re.compile(r"^([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{2})$")
 _YEAR_FIRST_DATE_RE = re.compile(r"^([0-9]{4})/([0-9]{1,2})/([0-9]{1,2})$")
 # A 24-hour or an AM/PM time after a date, as spreadsheets and JavaScript write it.
+_COMPACT_DATE_RE = re.compile(r"^([0-9]{4})([0-9]{2})([0-9]{2})")
+_COMPACT_CLOCK_RE = re.compile(r"^[0-9]{8}([0-9]{4}|[0-9]{6})$")
 _TIME_AFTER_DATE_RE = re.compile(
     r"^([^ ,]+),? (?:"
     r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
@@ -631,6 +634,20 @@ def is_ymd_date(v: str) -> bool:
     return m is not None and _is_calendar_date(*(int(part) for part in m.groups()))
 
 
+def is_compact_date(v: str) -> bool:
+    """A real date written ``20201231``, whatever follows it."""
+    m = _COMPACT_DATE_RE.match(v)
+    return m is not None and _is_calendar_date(*(int(part) for part in m.groups()))
+
+
+def is_marked_compact_timestamp(v: str) -> bool:
+    """``20201231T143000`` or ``20201231 14:30``, which show that a time follows.
+
+    ``202012311430`` does not: a date and a counter make an order number.
+    """
+    return ("T" in v or ":" in v) and is_compact_date(v)
+
+
 def is_mdy_timestamp(v: str) -> bool:
     """A month-first date and a time: ``12/31/2020 14:30`` or ``12/31/2020 2:30 PM``."""
     day = _date_before_time(v)
@@ -789,6 +806,12 @@ def _not_all_in_the_first_hour(values: list[str]) -> bool:
     return any(":" in v and not v.startswith("00:") for v in values)
 
 
+def _not_a_daily_counter(values: list[str]) -> bool:
+    """``202012310001`` and ``202012310002`` are a date and a counter, not 00:01 and 00:02."""
+    clocks = {m.group(1) for v in values if (m := _COMPACT_CLOCK_RE.match(v))}
+    return not clocks & {"0001", "000001"} or any(not c.startswith("00") for c in clocks)
+
+
 def _often_fractional(values: list[str]) -> bool:
     """Coordinates have decimals; ``long`` and ``lat`` name many whole numbers too.
 
@@ -805,6 +828,7 @@ COLUMN_CHECK_HOOKS: dict[str, Callable[[list[str]], bool]] = {
     "month_comes_first_short": _month_comes_first_short,
     "day_comes_first_short": _day_comes_first_short,
     "not_all_in_the_first_hour": _not_all_in_the_first_hour,
+    "not_a_daily_counter": _not_a_daily_counter,
     "often_fractional": _often_fractional,
 }
 
@@ -847,6 +871,8 @@ CUSTOM_VALIDATORS: dict[str, Callable[[str], bool]] = {
     "mdy_short_timestamp": is_mdy_short_timestamp,
     "dmy_short_timestamp": is_dmy_short_timestamp,
     "ymd_timestamp": is_ymd_timestamp,
+    "compact_date": is_compact_date,
+    "marked_compact_timestamp": is_marked_compact_timestamp,
     "text_date": is_text_date,
     "iana_timezone": is_iana_timezone,
     "bcp47_locale": is_bcp47_locale,
@@ -977,6 +1003,9 @@ class FingerprintSpec:
     table_prior: bool = True
     #: A check on all the values together, which every match must pass.
     column_check: Callable[[list[str]], bool] | None = None
+    #: Values that stand for a missing one in columns of this type, as ``00000000``
+    #: does for a date. Counted with the null markers, not judged.
+    null_values: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.codes is None and self.dictionary is not None:
@@ -987,11 +1016,11 @@ class FingerprintSpec:
 class FingerprintMatch:
     """Result of matching a column's sampled values against the registry.
 
-    ``sample_count`` is the values judged: null markers such as ``N/A`` are left
-    out and counted in ``placeholder_count``. ``repaired_count`` is how many of
-    ``matched_count`` fit only after undoing number damage (``10001.0``, or a ZIP
-    code without its leading zero). When it is not zero, stored values do not all
-    fit the rule's ``regex``.
+    ``sample_count`` is the values judged: null markers such as ``N/A``, or ``00000000``
+    among dates, are left out and counted in ``placeholder_count``. ``repaired_count``
+    is how many of ``matched_count`` fit only after undoing number damage (``10001.0``,
+    or a ZIP code without its leading zero). When it is not zero, stored values do not
+    all fit the rule's ``regex``.
     """
 
     spec_id: str
@@ -1217,7 +1246,12 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         validator_hook=hook,
         fully_expressed=hook is None or dictionary is not None,
         validator_without_header=(
-            _compile_validator(spec_id, preprocess, None, str(strict_hook))
+            _compile_validator(
+                spec_id,
+                preprocess,
+                str(regex_str) if regex_str is not None else None,
+                str(strict_hook),
+            )
             if strict_hook is not None
             else None
         ),
@@ -1228,6 +1262,7 @@ def _compile_spec(entry: dict[str, Any], defaults: dict[str, Any]) -> Fingerprin
         last_word_priors=_word_set(entry, "last_word_priors"),
         table_prior=bool(entry.get("table_prior", True)),
         column_check=COLUMN_CHECK_HOOKS[str(check_name)] if check_name is not None else None,
+        null_values=frozenset(str(v) for v in (entry.get("null_values") or ())),
     )
 
 
@@ -1382,7 +1417,7 @@ def _tally(
         if ok:
             result.matched += n
             result.codes.add(code)
-        elif v in placeholders:
+        elif v in placeholders or whole.get(v, v) in spec.null_values:
             result.placeholders += n
             continue
         result.judged += n

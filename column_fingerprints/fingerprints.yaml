@@ -29,6 +29,7 @@
 #   last_word_priors         - words that hint at the type only as the last word
 #   table_prior              - false: the table's name never stands in for the column's
 #   column_check             - a check on all the values together, always required
+#   null_values              - values that stand for a missing one in this type only
 #
 # PII sensitivity levels:
 #   none | low | quasi -> is_pii = False
@@ -314,6 +315,32 @@ fingerprints:
     regex: "^((1[7-9]|20)[0-9]{2}|9999)/(0?[1-9]|1[0-2])/(0?[1-9]|[12][0-9]|3[01]),? (([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)?|(0?[1-9]|1[0-2]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)? ?[AaPp][Mm])$"
     validator: "func:ymd_timestamp"
     header_priors: [timestamp, datetime, date, created, updated, at, time, start, end]
+
+  # Eight digits are a date only if nearly all of them are real ones: of all 8-digit
+  # numbers, 1 in 600 is. The zeros are what SAP and data warehouses store for no date.
+  - id: compact_date
+    label: "Date (YYYYMMDD)"
+    standard: "ISO 8601 basic format"
+    domain: temporal
+    tier: checksum
+    regex: "^((1[7-9]|20)[0-9]{2}|9999)(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$"
+    validator: "func:compact_date"
+    min_distinct: 3
+    null_values: ["0", "00000000"]
+    header_priors: [date, day, dob, birth, start, end, dt, dat, yyyymmdd]
+
+  # Without a header, a T or a colon must show that a time follows the date.
+  - id: compact_timestamp
+    label: "Timestamp (YYYYMMDDhhmmss)"
+    standard: "ISO 8601 basic format, with or without the T"
+    domain: temporal
+    tier: checksum
+    regex: "^((1[7-9]|20)[0-9]{2}|9999)(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])([T ]?([01][0-9]|2[0-3])[0-5][0-9]([0-5][0-9](\\.[0-9]{1,9})?)?|[T -]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,9})?)?)(Z|[+-][0-9]{2}(:?[0-9]{2})?)?$"
+    validator: "func:compact_date"
+    validator_without_header: "func:marked_compact_timestamp"
+    column_check: not_a_daily_counter
+    null_values: ["0", "00000000000000"]
+    header_priors: [timestamp, datetime, date, created, updated, at, time, start, end, ts, dt]
 
   # An English month name settles the order. Upper case, so any case matches.
   - id: mdy_text_date
